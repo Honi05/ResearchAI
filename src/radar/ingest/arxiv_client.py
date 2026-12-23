@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import re
-from collections.abc import Mapping
+import time
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, date, datetime
-from typing import Any
+from types import TracebackType
+from typing import Any, Self
 
 import feedparser
+import httpx
 
 from radar.kb.categories import is_valid_category
 from radar.models import Paper
@@ -17,6 +21,7 @@ from radar.models import Paper
 logger = logging.getLogger(__name__)
 
 ARXIV_API_URL = "https://export.arxiv.org/api/query"
+USER_AGENT = "research-radar/0.1 (+https://info.arxiv.org/help/api/)"
 MAX_PAGE_SIZE = 2000
 _EARLIEST_SUBMISSION = date(1991, 1, 1)
 _WORD_RE = re.compile(r"[\w.\-]+")
@@ -164,3 +169,114 @@ def parse_feed(xml: str) -> list[Paper]:
         except (KeyError, TypeError, ValueError) as exc:
             logger.warning("skipping malformed arXiv entry %r: %s", entry_id, exc)
     return papers
+
+
+def _error_detail(body: str) -> str:
+    try:
+        parse_feed(body)
+    except ArxivAPIError as exc:
+        return str(exc)
+    except ArxivError:
+        pass
+    return _normalize_ws(body)[:200] or "no details"
+
+
+class ArxivClient:
+    """Async arXiv API client: >= min_interval_s between requests, retries with backoff."""
+
+    def __init__(
+        self,
+        http: httpx.AsyncClient | None = None,
+        *,
+        base_url: str = ARXIV_API_URL,
+        min_interval_s: float = 3.0,
+        max_retries: int = 4,
+        backoff_base_s: float = 2.0,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._owns_http = http is None
+        if http is None:
+            http = httpx.AsyncClient(
+                timeout=httpx.Timeout(30.0, connect=10.0),
+                headers={"User-Agent": USER_AGENT},
+                follow_redirects=True,
+            )
+        self._http = http
+        self._base_url = base_url
+        self._min_interval_s = min_interval_s
+        self._max_retries = max_retries
+        self._backoff_base_s = backoff_base_s
+        self._sleep = sleep
+        self._clock = clock
+        self._lock = asyncio.Lock()
+        self._last_request_at: float | None = None
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        if self._owns_http:
+            await self._http.aclose()
+
+    async def fetch_page(self, search_query: str, *, start: int, max_results: int) -> list[Paper]:
+        if start < 0:
+            raise ValueError(f"start must be >= 0, got {start}")
+        if not 1 <= max_results <= MAX_PAGE_SIZE:
+            raise ValueError(f"max_results must be in 1..{MAX_PAGE_SIZE}, got {max_results}")
+        params = {
+            "search_query": search_query,
+            "start": str(start),
+            "max_results": str(max_results),
+            "sortBy": "submittedDate",
+            "sortOrder": "descending",
+        }
+        response = await self._get_with_retries(params)
+        return parse_feed(response.text)
+
+    async def _get_with_retries(self, params: dict[str, str]) -> httpx.Response:
+        attempts = self._max_retries + 1
+        last_problem = "no attempt made"
+        for attempt in range(attempts):
+            if attempt > 0:
+                delay = self._backoff_base_s * 2 ** (attempt - 1)
+                logger.warning(
+                    "arXiv request failed (%s); retry %d/%d in %.1fs",
+                    last_problem,
+                    attempt,
+                    self._max_retries,
+                    delay,
+                )
+                await self._sleep(delay)
+            try:
+                response = await self._send(params)
+            except httpx.TransportError as exc:  # includes every httpx timeout
+                last_problem = f"{type(exc).__name__}: {exc}"
+                continue
+            status = response.status_code
+            if status >= 500 or status == 429:
+                last_problem = f"HTTP {status}"
+                continue
+            if status >= 400:
+                raise ArxivAPIError(f"HTTP {status}: {_error_detail(response.text)}")
+            return response
+        raise ArxivUnavailableError(
+            f"arXiv unavailable after {attempts} attempts (last: {last_problem})"
+        )
+
+    async def _send(self, params: dict[str, str]) -> httpx.Response:
+        async with self._lock:
+            if self._last_request_at is not None:
+                wait = self._min_interval_s - (self._clock() - self._last_request_at)
+                if wait > 0:
+                    await self._sleep(wait)
+            self._last_request_at = self._clock()
+            return await self._http.get(self._base_url, params=params)

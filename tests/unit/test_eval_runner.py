@@ -10,12 +10,12 @@ from radar.evals.judge import JudgeVerdict
 from radar.evals.runner import (
     build_full_report,
     build_retrieval_report,
-    default_retrieval_systems,
     evaluate_retrieval,
     full_eval_results,
     item_scores,
     plan_queries,
     retrieval_eval_results,
+    retrieval_systems,
     run_full_eval,
     summarize_ops,
 )
@@ -141,11 +141,9 @@ def test_evaluate_retrieval_requires_retrieval_items() -> None:
 def test_default_systems_against_kb(tmp_path: Path) -> None:
     with KnowledgeBase(tmp_path / "eval.db") as kb:
         kb.upsert_papers(PAPERS)
-        systems = default_retrieval_systems(
-            kb, PAPERS, planned={"q1": "retrieval survey", "q2": "decoding"}
-        )
-        assert set(systems) == {"bm25", "fts5", "bm25+plan_query"}
-        outcome = evaluate_retrieval(GOLDEN, systems)
+        with retrieval_systems(kb, PAPERS, planned={"q1": "retrieval survey"}) as systems:
+            assert set(systems) == {"bm25", "fts5", "bm25+plan_query"}
+            outcome = evaluate_retrieval(GOLDEN, systems)  # q2 falls back to its question
         report = build_retrieval_report(
             outcome, eval_id="e1", corpus_size=3, golden_size=len(GOLDEN)
         )
@@ -170,9 +168,9 @@ def test_fts5_system_survives_query_syntax_in_questions(tmp_path: Path) -> None:
     )
     with KnowledgeBase(tmp_path / "eval.db") as kb:
         kb.upsert_papers(PAPERS)
-        systems = default_retrieval_systems(kb, PAPERS)
-        assert "2406.00002" in systems["fts5"](tricky)
-        assert "2406.00002" in systems["bm25"](tricky)
+        with retrieval_systems(kb, PAPERS) as systems:
+            assert "2406.00002" in systems["fts5"](tricky)
+            assert "2406.00002" in systems["bm25"](tricky)
 
 
 async def test_plan_queries_only_rewrites_retrieval_items() -> None:
@@ -269,6 +267,7 @@ async def test_run_full_eval_scores_judges_and_survives_failures() -> None:
     by_id = {o.question_id: o for o in outcomes}
     assert by_id["q1"].scores["correctness"] == 0.75 and by_id["q1"].judge_rationale == "ok"
     assert by_id["q2"].run.error == "RuntimeError: mcp died"
+    assert by_id["q2"].run.thread_id == "eval-e1-q2"
     assert by_id["q2"].scores["error"] == 1.0 and "correctness" not in by_id["q2"].scores
     assert "correctness" not in by_id["q4"].scores  # refusal items are not judged
     assert [c["cited"] for c in judge.calls] == [["2406.00001"], ["2406.00003"]]

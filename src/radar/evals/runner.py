@@ -5,7 +5,8 @@ from __future__ import annotations
 import logging
 import uuid
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -53,14 +54,24 @@ def new_eval_id() -> str:
 # --------------------------------------------------------------------------- retrieval-only
 
 
-def default_retrieval_systems(
+@contextmanager
+def retrieval_systems(
     kb: KnowledgeBase,
     papers: Iterable[Paper],
     *,
     planned: Mapping[str, str] | None = None,
-) -> dict[str, SearchFn]:
+) -> Iterator[dict[str, SearchFn]]:
+    """Yield the retrieval systems; owns (and closes) the in-memory FTS5 baseline."""
     fts = FTS5Baseline(papers)
+    try:
+        yield _build_systems(kb, fts, planned)
+    finally:
+        fts.close()
 
+
+def _build_systems(
+    kb: KnowledgeBase, fts: FTS5Baseline, planned: Mapping[str, str] | None
+) -> dict[str, SearchFn]:
     def bm25(item: GoldenItem) -> list[str]:
         return [h.id for h in kb.search(item.question, k=RETRIEVAL_DEPTH)]
 
@@ -73,7 +84,7 @@ def default_retrieval_systems(
         plan = dict(planned)
 
         def bm25_planned(item: GoldenItem) -> list[str]:
-            return [h.id for h in kb.search(plan[item.id], k=RETRIEVAL_DEPTH)]
+            return [h.id for h in kb.search(plan.get(item.id, item.question), k=RETRIEVAL_DEPTH)]
 
         systems["bm25+plan_query"] = bm25_planned
     return systems
@@ -221,11 +232,11 @@ def item_scores(
 
 
 def _failed_run(
-    item: GoldenItem, *, variant: Variant, model_name: str, exc: Exception
+    item: GoldenItem, *, thread_id: str, variant: Variant, model_name: str, exc: Exception
 ) -> RunRecord:
     return RunRecord(
         run_id=f"failed-{uuid.uuid4().hex}",
-        thread_id=f"eval-{item.id}",
+        thread_id=thread_id,
         variant=variant,
         question=item.question,
         answer="",
@@ -250,11 +261,14 @@ async def run_full_eval(
 ) -> list[ItemOutcome]:
     outcomes: list[ItemOutcome] = []
     for item in items:
+        thread_id = f"eval-{eval_id}-{item.id}"
         try:
-            run = await runtime.ask(item.question, thread_id=f"eval-{eval_id}-{item.id}")
+            run = await runtime.ask(item.question, thread_id=thread_id)
         except Exception as exc:  # one bad item must not abort the eval
             log.exception("eval item %s failed", item.id)
-            run = _failed_run(item, variant=variant, model_name=model_name, exc=exc)
+            run = _failed_run(
+                item, thread_id=thread_id, variant=variant, model_name=model_name, exc=exc
+            )
         scores = item_scores(item, run, papers, k=k)
         rationale: str | None = None
         if judge is not None and not item.should_refuse and item.key_points and not run.error:
@@ -283,6 +297,8 @@ async def run_full_eval(
 
 
 def _retried(run: RunRecord) -> bool:
+    # NOTE: not comparable across variants - graph = a `rewrite` node ran; react = more than
+    # one `tools` step (the agent called tools repeatedly, not necessarily a retry).
     nodes = [t.node for t in run.node_timings]
     return "rewrite" in nodes or nodes.count("tools") > 1
 

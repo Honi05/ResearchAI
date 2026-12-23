@@ -49,6 +49,8 @@ class OpsSummary(BaseModel):
     nodes: dict[str, NodeStats] = Field(default_factory=dict)
     tokens_in: int = 0
     tokens_out: int = 0
+    # graph: share of runs with a `rewrite` step; react: share with >1 `tools` step.
+    # The two are not comparable.
     retry_rate: float = 0.0
     error_rate: float = 0.0
 

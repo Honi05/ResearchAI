@@ -50,3 +50,15 @@ async def test_graph_query_planner_runs_only_plan_query(
     assert captured["model_name"] == "fake:planner"
     with pytest.raises(Exception, match="must not call"):
         await captured["tools"].search_papers("x")
+
+
+async def test_graph_query_planner_against_real_graph() -> None:
+    import json
+
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage
+
+    payload = {"query": "rag survey", "resolved_question": "What is RAG?"}
+    model = GenericFakeChatModel(messages=iter([AIMessage(content=json.dumps(payload))]))
+    plan = planner_mod.graph_query_planner(model, Settings(model="fake:planner"))
+    assert await plan("what is rag?") == "rag survey"

@@ -1,0 +1,38 @@
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	route(route)
+	plan_query(plan_query)
+	retrieve(retrieve)
+	grade_docs(grade_docs)
+	rewrite(rewrite)
+	generate(generate)
+	check_citations(check_citations)
+	record_run(record_run)
+	refuse(refuse)
+	fetch_stats(fetch_stats)
+	fetch_paper(fetch_paper)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> route;
+	check_citations --> record_run;
+	fetch_paper --> generate;
+	fetch_stats --> generate;
+	generate --> check_citations;
+	grade_docs -.-> generate;
+	grade_docs -.-> rewrite;
+	plan_query --> retrieve;
+	refuse --> record_run;
+	retrieve --> grade_docs;
+	rewrite --> retrieve;
+	route -. &nbsp;lookup&nbsp; .-> fetch_paper;
+	route -. &nbsp;stats&nbsp; .-> fetch_stats;
+	route -. &nbsp;search&nbsp; .-> plan_query;
+	route -. &nbsp;out_of_scope&nbsp; .-> refuse;
+	record_run --> __end__;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc

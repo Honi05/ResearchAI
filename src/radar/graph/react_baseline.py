@@ -178,6 +178,7 @@ class ReactRuntime(Runtime):
         self,
         *,
         agent: CompiledStateGraph[Any, Any, Any, Any],
+        tools: RadarTools,
         recorder: RunRecorder,
         model_name: str,
         recursion_limit: int = DEFAULT_RECURSION_LIMIT,
@@ -185,6 +186,7 @@ class ReactRuntime(Runtime):
         self.variant = "react"
         self.model_name = model_name
         self._agent = agent
+        self._tools = tools
         self._recorder = recorder
         self._recursion_limit = recursion_limit
 
@@ -197,7 +199,7 @@ class ReactRuntime(Runtime):
             return
         thread_id = thread_id or new_thread_id()
         run_id = str(uuid.uuid4())
-        metrics = RunMetrics()
+        metrics = RunMetrics(tool_ms_start=self._tools.tool_ms)
         config = run_config(
             variant="react",
             model=self.model_name,
@@ -229,7 +231,8 @@ class ReactRuntime(Runtime):
                         node=name,
                         data={"duration_ms": round(duration_ms, 1), "messages": len(msgs)},
                     )
-                step_t = now
+                # restart the clock after the consumer has handled our events
+                step_t = time.perf_counter()
                 step_started = datetime.now(UTC)
         except GraphRecursionError:
             error = f"ReAct agent exceeded {self._recursion_limit} steps"
@@ -288,7 +291,7 @@ class ReactRuntime(Runtime):
             created_at=metrics.started_at,
             total_ms=metrics.elapsed_ms(),
             llm_ms=metrics.llm_ms or agent_ms,
-            tool_ms=sum(t.duration_ms for t in timings if t.node == "tools"),
+            tool_ms=max(0.0, self._tools.tool_ms - metrics.tool_ms_start),
             tokens_in=metrics.tokens_in,
             tokens_out=metrics.tokens_out,
             error=error,
@@ -312,4 +315,4 @@ def build_react_runtime(
     agent = build_react_agent(
         model, lc_tools if lc_tools is not None else langchain_tools_from(tools), checkpointer
     )
-    return ReactRuntime(agent=agent, recorder=recorder, model_name=model_name)
+    return ReactRuntime(agent=agent, tools=tools, recorder=recorder, model_name=model_name)

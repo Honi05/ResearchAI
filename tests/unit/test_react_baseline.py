@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
+from mcp.shared.exceptions import McpError
+from mcp.types import CONNECTION_CLOSED, ErrorData
 
 from radar.config import Settings
 from radar.graph.react_baseline import (
@@ -42,7 +45,11 @@ def radar_tools() -> FakeRadarTools:
 def _runtime(model: FakeToolCallingModel, tools: FakeRadarTools, **kw: Any) -> ReactRuntime:
     agent = build_react_agent(model, langchain_tools_from(tools))
     return ReactRuntime(
-        agent=agent, recorder=kw.pop("recorder", MemoryRunRecorder()), model_name="fake:react", **kw
+        agent=agent,
+        tools=tools,
+        recorder=kw.pop("recorder", MemoryRunRecorder()),
+        model_name="fake:react",
+        **kw,
     )
 
 
@@ -122,7 +129,7 @@ async def test_react_runtime_answers_with_validated_citations(radar_tools: FakeR
     assert run.flagged_citations == ["9999.99999"]
     assert run.tokens_in == 170 and run.tokens_out == 50  # via LLMTimingCallback
     assert [t.node for t in run.node_timings] == ["agent", "tools", "agent"]
-    assert run.tool_ms == pytest.approx(run.node_timings[1].duration_ms)
+    assert run.tool_ms == pytest.approx(radar_tools.call_ms)  # counter delta, one tool call
     assert run.total_ms >= sum(t.duration_ms for t in run.node_timings) - 1e-6
     assert run.error is None
     assert recorder.runs == [run]
@@ -190,6 +197,7 @@ async def test_thread_memory_via_checkpointer(radar_tools: FakeRadarTools) -> No
     model = FakeToolCallingModel(responses=[final_answer("First."), final_answer("Second.")])
     runtime = ReactRuntime(
         agent=build_react_agent(model, langchain_tools_from(radar_tools), InMemorySaver()),
+        tools=radar_tools,
         recorder=MemoryRunRecorder(),
         model_name="fake:react",
     )
@@ -197,3 +205,51 @@ async def test_thread_memory_via_checkpointer(radar_tools: FakeRadarTools) -> No
     second = await runtime.ask("and again?", thread_id="th")
     assert second.answer == "Second."
     assert [m.content for m in model.received[1] if m.type == "human"] == ["hello", "and again?"]
+
+
+async def test_tool_ms_is_per_run_counter_delta(radar_tools: FakeRadarTools) -> None:
+    model = FakeToolCallingModel(
+        responses=[
+            tool_call("search_papers", {"query": "rag"}),
+            final_answer("One."),
+            tool_call("search_papers", {"query": "rag"}, call_id="c2"),
+            final_answer("Two."),
+        ]
+    )
+    runtime = _runtime(model, radar_tools)
+    first = await runtime.ask("q1")
+    second = await runtime.ask("q2")
+    assert first.tool_ms == pytest.approx(radar_tools.call_ms)
+    assert second.tool_ms == pytest.approx(radar_tools.call_ms)  # not cumulative
+    assert radar_tools.tool_ms == pytest.approx(2 * radar_tools.call_ms)
+
+
+async def test_slow_consumer_does_not_inflate_node_durations(
+    radar_tools: FakeRadarTools,
+) -> None:
+    model = FakeToolCallingModel(
+        responses=[tool_call("get_paper", {"paper_id": B}), final_answer(f"Drafts [{B}].")]
+    )
+    durations: list[float] = []
+    async for event in _runtime(model, radar_tools).stream("Summarize"):
+        if event.type == "node":
+            durations.append(event.data["duration_ms"])
+        await asyncio.sleep(0.2)
+    assert len(durations) == 3
+    assert all(d < 150 for d in durations), durations
+
+
+async def test_unexpected_tool_exception_is_one_recorded_error() -> None:
+    class DeadTools(FakeRadarTools):
+        async def search_papers(self, *args: Any, **kwargs: Any) -> Any:
+            raise McpError(ErrorData(code=CONNECTION_CLOSED, message="Connection closed"))
+
+    tools = DeadTools()
+    model = FakeToolCallingModel(
+        responses=[tool_call("search_papers", {"query": "rag"}), final_answer("never")]
+    )
+    recorder = MemoryRunRecorder()
+    events = [e async for e in _runtime(model, tools, recorder=recorder).stream("q")]
+    assert [e.type for e in events if e.type in ("final", "error")] == ["error"]
+    assert "Connection closed" in events[-1].data["message"]
+    assert len(recorder.runs) == 1 and recorder.runs[0].error is not None

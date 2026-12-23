@@ -4,7 +4,7 @@
 BM25 search engine, a self-built MCP server and an explicit LangGraph workflow. Every run is
 traced, timed and evaluated.
 
-[![CI](https://github.com/Honi05/research-radar/actions/workflows/ci.yml/badge.svg)](https://github.com/Honi05/research-radar/actions/workflows/ci.yml)
+[![CI](https://github.com/Honi05/ResearchAI/actions/workflows/ci.yml/badge.svg)](https://github.com/Honi05/ResearchAI/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
@@ -37,8 +37,8 @@ traced, timed and evaluated.
 Requires [uv](https://docs.astral.sh/uv/) (uv installs Python if needed).
 
 ```bash
-git clone https://github.com/Honi05/research-radar.git
-cd research-radar
+git clone https://github.com/Honi05/ResearchAI.git
+cd ResearchAI
 uv sync
 
 # Seed the knowledge base offline from the committed frozen corpus (1,686 cs.AI / cs.CL papers):

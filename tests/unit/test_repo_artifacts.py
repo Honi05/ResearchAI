@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +12,8 @@ import typer
 import yaml
 
 from radar.cli import app
+from radar.config import Settings
+from radar.graph.diagram import graph_mermaid
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -109,3 +113,84 @@ def test_dockerignore_excludes_secrets_and_local_state() -> None:
         if line.strip() and not line.startswith("#")
     }
     assert {".env", ".venv", ".git", "data/"} <= entries
+
+
+README = ROOT / "README.md"
+
+
+def _readme() -> str:
+    return README.read_text(encoding="utf-8")
+
+
+def _code_blocks(markdown: str) -> list[str]:
+    return re.findall(r"```[a-zA-Z]*\n(.*?)```", markdown, flags=re.DOTALL)
+
+
+def _readme_radar_invocations() -> list[list[str]]:
+    invocations: list[list[str]] = []
+    for block in _code_blocks(_readme()):
+        for line in block.splitlines():
+            match = re.search(r"\buv run radar\s+(.+)$", line)
+            if match:
+                invocations.append(shlex.split(match.group(1), comments=True))
+    return invocations
+
+
+def test_readme_documents_some_radar_commands() -> None:
+    assert len(_readme_radar_invocations()) >= 5
+
+
+@pytest.mark.parametrize("tokens", _readme_radar_invocations() if README.exists() else [])
+def test_readme_radar_commands_exist(tokens: list[str]) -> None:
+    consumed, is_leaf = cli_path(tokens)
+    assert consumed, f"unknown command in README: radar {' '.join(tokens)}"
+    assert is_leaf, f"README command stops at a group: radar {' '.join(tokens)}"
+
+
+@pytest.mark.parametrize("field", sorted(Settings.model_fields))
+def test_every_setting_is_documented(field: str) -> None:
+    env_name = f"RADAR_{field.upper()}"
+    assert env_name in _readme(), f"{env_name} missing from README configuration table"
+    env_example = (ROOT / ".env.example").read_text(encoding="utf-8")
+    assert env_name in env_example, f"{env_name} missing from .env.example"
+
+
+def _normalise(text: str) -> str:
+    return "\n".join(line.rstrip() for line in text.strip().splitlines())
+
+
+def test_readme_graph_diagram_matches_code() -> None:
+    readme = _readme()
+    start = readme.index("<!-- GRAPH:START -->")
+    end = readme.index("<!-- GRAPH:END -->")
+    assert _normalise(graph_mermaid()) in _normalise(readme[start:end]), (
+        "README graph is stale: run `uv run python scripts/export_graph.py "
+        "--out docs/graph.mmd --readme README.md`"
+    )
+
+
+def test_readme_has_required_sections_and_filled_results() -> None:
+    readme = _readme()
+    for heading in (
+        "## Quickstart",
+        "## Architecture",
+        "## Using with Claude Code",
+        "## Configuration",
+        "## LLM backends",
+        "## Design decisions",
+        "## Evaluation",
+        "## Testing",
+        "## Project layout",
+        "## License",
+    ):
+        assert heading in readme, f"missing section {heading}"
+    start = readme.index("<!-- EVAL-RESULTS:START -->") + len("<!-- EVAL-RESULTS:START -->")
+    end = readme.index("<!-- EVAL-RESULTS:END -->")
+    results = readme[start:end].strip()
+    assert results.count("|") >= 6, "eval results table is empty: paste real output"
+    assert "<!-- EVAL-FULL:START -->" in readme
+    assert "<!-- EVAL-FULL:END -->" in readme
+
+
+def test_license_is_mit() -> None:
+    assert (ROOT / "LICENSE").read_text(encoding="utf-8").startswith("MIT License")

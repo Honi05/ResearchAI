@@ -67,3 +67,20 @@ def test_kb_load_invalid_record_exits_1_with_line_number(tmp_path: Path, db_path
     result = runner.invoke(app, ["kb", "load", str(corpus)])
     assert result.exit_code == 1
     assert f"{corpus}:1: invalid paper record" in result.output
+
+
+def test_kb_load_bad_input_does_not_create_db(tmp_path: Path, db_path: Path) -> None:
+    runner.invoke(app, ["kb", "load", str(tmp_path / "missing.jsonl")])
+    bad = tmp_path / "bad.jsonl"
+    bad.write_text("{nope\n", encoding="utf-8")
+    runner.invoke(app, ["kb", "load", str(bad)])
+    assert not db_path.exists()
+
+
+def test_kb_load_undecodable_file_exits_1(tmp_path: Path, db_path: Path) -> None:
+    bad = tmp_path / "bin.jsonl"
+    bad.write_bytes(b"\xff\xfe\x00garbage\xff\n")
+    result = runner.invoke(app, ["kb", "load", str(bad)])
+    assert result.exit_code == 1
+    assert "Traceback" not in result.output
+    assert not db_path.exists()

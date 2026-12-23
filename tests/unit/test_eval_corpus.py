@@ -43,6 +43,13 @@ def test_read_corpus_reports_bad_line(tmp_path: Path) -> None:
         read_corpus(path)
 
 
+def test_read_corpus_tolerates_bom(tmp_path: Path) -> None:
+    path = tmp_path / "c.jsonl"
+    line = _dated("2406.00001", 2).model_dump_json() + "\n"
+    path.write_bytes(b"\xef\xbb\xbf" + line.encode("utf-8"))
+    assert [p.id for p in read_corpus(path)] == ["2406.00001"]
+
+
 def test_build_eval_db_recreates_database(tmp_path: Path) -> None:
     corpus = tmp_path / "corpus.jsonl"
     db = tmp_path / "data" / "eval.db"

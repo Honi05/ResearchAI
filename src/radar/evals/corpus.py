@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from radar.ingest.arxiv_client import ArxivClient, build_search_query
+from radar.kb.jsonl import read_papers_jsonl, upsert_batched
 from radar.kb.store import KnowledgeBase
 from radar.models import Paper
 
@@ -33,16 +34,8 @@ def write_corpus(papers: Iterable[Paper], path: Path) -> int:
 
 
 def read_corpus(path: Path) -> list[Paper]:
-    papers: list[Paper] = []
-    with path.open(encoding="utf-8") as fh:
-        for line_no, line in enumerate(fh, start=1):
-            if not line.strip():
-                continue
-            try:
-                papers.append(Paper.model_validate_json(line))
-            except ValueError as exc:
-                raise ValueError(f"{path}:{line_no}: invalid paper record: {exc}") from exc
-    return papers
+    """Parse the corpus JSONL (errors are `PaperLineError`, a `ValueError`, as `path:line: ...`)."""
+    return read_papers_jsonl(path)
 
 
 def _remove_db(db_path: Path) -> None:
@@ -57,8 +50,7 @@ def build_eval_db(corpus_path: Path, db_path: Path, *, batch_size: int = 500) ->
     papers = read_corpus(corpus_path)
     _remove_db(db_path)
     with KnowledgeBase(db_path) as kb:
-        for start in range(0, len(papers), batch_size):
-            kb.upsert_papers(papers[start : start + batch_size])
+        upsert_batched(kb, papers, batch_size=batch_size)
     return len(papers)
 
 

@@ -47,15 +47,12 @@ def read_papers_jsonl(path: Path) -> list[Paper]:
     return papers
 
 
-def load_jsonl(kb: KnowledgeBase, path: Path, *, batch_size: int = 500) -> UpsertResult:
-    """Validate all records in `path`, then upsert them into `kb` in batches.
-
-    Each batch is one `upsert_papers` call (one transaction). Re-loading the same
-    file is idempotent: existing ids are counted as `updated`.
-    """
+def upsert_batched(
+    kb: KnowledgeBase, papers: list[Paper], *, batch_size: int = 500
+) -> UpsertResult:
+    """Upsert already-validated `papers` in batches (one transaction per batch)."""
     if batch_size < 1:
         raise ValueError(f"batch_size must be >= 1, got {batch_size}")
-    papers = read_papers_jsonl(path)
     inserted = 0
     updated = 0
     for start in range(0, len(papers), batch_size):
@@ -63,3 +60,13 @@ def load_jsonl(kb: KnowledgeBase, path: Path, *, batch_size: int = 500) -> Upser
         inserted += result.inserted
         updated += result.updated
     return UpsertResult(inserted=inserted, updated=updated)
+
+
+def load_jsonl(kb: KnowledgeBase, path: Path, *, batch_size: int = 500) -> UpsertResult:
+    """Validate all records in `path`, then upsert them into `kb` in batches.
+
+    Re-loading the same file is idempotent: existing ids are counted as `updated`.
+    """
+    if batch_size < 1:
+        raise ValueError(f"batch_size must be >= 1, got {batch_size}")
+    return upsert_batched(kb, read_papers_jsonl(path), batch_size=batch_size)

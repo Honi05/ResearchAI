@@ -224,18 +224,22 @@ def kb_load(
     ] = 500,
 ) -> None:
     """Load papers from a JSONL file (e.g. eval/corpus.jsonl) into the KB. No network."""
-    from radar.kb.jsonl import PaperLineError, load_jsonl
+    from radar.kb.jsonl import PaperLineError, read_papers_jsonl, upsert_batched
 
     settings = get_settings()
     try:
-        with KnowledgeBase(settings.db_path) as kb:
-            result = load_jsonl(kb, path, batch_size=batch_size)
+        papers = read_papers_jsonl(path)  # validate the whole file before touching the DB
     except FileNotFoundError:
         typer.echo(f"error: file not found: {path}", err=True)
         raise typer.Exit(code=2) from None
     except PaperLineError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from None
+    except (OSError, UnicodeDecodeError) as exc:
+        typer.echo(f"error: cannot read {path}: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    with KnowledgeBase(settings.db_path) as kb:
+        result = upsert_batched(kb, papers, batch_size=batch_size)
     total = result.inserted + result.updated
     typer.echo(
         f"loaded {total} papers (inserted={result.inserted}, updated={result.updated}) "

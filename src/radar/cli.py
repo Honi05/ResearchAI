@@ -193,3 +193,23 @@ _register_plan04_commands()
 from radar.evals.cli import eval_app  # noqa: E402
 
 app.add_typer(eval_app, name="eval")
+
+
+# --- Plan 06: web UI -------------------------------------------------------
+
+
+@app.command()
+def serve(
+    host: Annotated[str, typer.Option(help="Interface to bind.")] = "127.0.0.1",
+    port: Annotated[int, typer.Option(min=1, max=65535, help="Port to listen on.")] = 8000,
+) -> None:
+    """Run the web UI and API (FastAPI + HTMX) with uvicorn."""
+    import uvicorn
+
+    from radar.api.app import create_app
+
+    settings = get_settings()
+    typer.echo(f"Research Radar web UI on http://{host}:{port}  (model {settings.model})")
+    # No --reload/workers: on Windows uvicorn then keeps the Proactor event loop,
+    # which the stdio MCP subprocess needs.
+    uvicorn.run(create_app(settings), host=host, port=port, log_level=settings.log_level.lower())

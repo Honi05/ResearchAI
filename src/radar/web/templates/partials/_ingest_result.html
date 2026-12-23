@@ -1,0 +1,19 @@
+{% if errors %}
+<div class="notice notice--error" role="alert">
+  <p class="notice__title">Nothing was ingested.</p>
+  <ul class="notice__list">
+    {% for e in errors %}<li>{{ e }}</li>{% endfor %}
+  </ul>
+</div>
+{% elif result %}
+<div class="notice notice--ok" role="status">
+  <p class="notice__title">Fetched {{ result.fetched }} papers from arXiv.</p>
+  <p>{{ result.inserted }} new, {{ result.updated }} updated.</p>
+  {% if result.errors %}
+  <p>{{ result.errors|length }} problem{{ "" if result.errors|length == 1 else "s" }} along the way:</p>
+  <ul class="notice__list">
+    {% for e in result.errors %}<li>{{ e }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+</div>
+{% endif %}

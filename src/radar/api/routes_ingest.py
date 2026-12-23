@@ -58,9 +58,27 @@ def _respond(
     return JSONResponse({"detail": errors or []}, status_code=status, headers=headers)
 
 
+def csrf_rejection(request: Request) -> str | None:
+    """Why a state-changing request looks forged (cross-site), else ``None``.
+
+    Browsers send ``Sec-Fetch-Site``; a cross-site page can still post a plain HTML form
+    (no CORS preflight), so form bodies must also carry HTMX's ``HX-Request`` header, which
+    a cross-site page cannot set without a preflight. JSON bodies already need a preflight.
+    """
+    if request.headers.get("sec-fetch-site", "").lower() == "cross-site":
+        return "Cross-site requests are not allowed."
+    content_type = request.headers.get("content-type", "")
+    if not content_type.startswith("application/json") and not is_htmx(request):
+        return "Form posts are accepted only from the web UI (missing HX-Request header)."
+    return None
+
+
 @router.post("/api/ingest", response_model=None)
 async def api_ingest(request: Request) -> Response:
     state = get_state(request)
+    if (reason := csrf_rejection(request)) is not None:
+        logger.warning("rejected POST /api/ingest: %s", reason)
+        return _respond(request, 403, errors=[reason])
     try:
         req = IngestRequest.model_validate(await read_payload(request))
     except ValueError as exc:  # ValidationError is a ValueError subclass

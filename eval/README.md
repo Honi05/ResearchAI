@@ -45,7 +45,7 @@ The committed `corpus.jsonl` is the reference. A refetch can differ if arXiv's r
 
 ## Golden set caveats
 
-- **Filtered items are not filter-tested at retrieval level.** `radar eval run --retrieval-only` scores the raw question and ignores `expected_filters`. Category and date filters are only exercised in the full graph eval (`--variant graph`), where `plan_query` must extract them.
+- **Filtered items are not filter-tested at retrieval level.** `radar eval run --retrieval-only` scores the raw question and ignores `expected_filters`. Category and date filters are only exercised in the full graph eval (`--variant graph`), where the `route` node must extract them (`plan_query` only rewrites the search query).
   - In g019, the June 4 paper SpecExec ranks highly but is excluded by `since: 2024-06-05`.
   - In g017, `since: 2024-06-09` excludes the June 6–8 preference-alignment papers.
 - **Lookup items are not scored in the retrieval eval.** They are resolved by paper id.

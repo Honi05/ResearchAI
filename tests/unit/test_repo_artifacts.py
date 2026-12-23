@@ -96,6 +96,18 @@ def test_container_default_model_is_not_claude_code(compose: dict[str, Any]) -> 
     assert "claude-code" not in model
 
 
+def test_compose_is_read_only_and_local_only(compose: dict[str, Any]) -> None:
+    """The MCP server must not expose write tools; nothing may listen beyond localhost."""
+    assert "--allow-write" not in compose["services"]["mcp"]["command"]
+    published = [
+        (name, port) for name, svc in compose["services"].items() for port in svc.get("ports", [])
+    ]
+    assert published  # mcp and web are published for the host
+    for name, port in published:
+        spec = port if isinstance(port, str) else str(port.get("host_ip", ""))
+        assert spec.startswith("127.0.0.1:") or spec == "127.0.0.1", (name, port)
+
+
 def test_ci_pins_existing_setup_uv_tag_and_runs_on_default_branches() -> None:
     ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     uses = [step["uses"] for job in ci["jobs"].values() for step in job["steps"] if "uses" in step]

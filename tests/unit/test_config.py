@@ -69,12 +69,16 @@ def test_get_settings_is_not_cached(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_env_example_lists_exactly_the_settings_fields() -> None:
     example = Path(__file__).resolve().parents[2] / ".env.example"
+    lines = example.read_text(encoding="utf-8").splitlines()
     keys = {
         line.split("=", 1)[0].removeprefix("RADAR_").lower()
-        for line in example.read_text(encoding="utf-8").splitlines()
+        for line in lines
         if line.startswith("RADAR_")
     }
-    assert keys == set(Settings.model_fields)
+    # log_level is documented but commented out: copying .env.example must not make the
+    # stdio MCP child log at INFO (it defaults to WARNING unless a level is set explicitly).
+    assert keys == set(Settings.model_fields) - {"log_level"}
+    assert "# RADAR_LOG_LEVEL=INFO" in lines
 
 
 @pytest.mark.parametrize(

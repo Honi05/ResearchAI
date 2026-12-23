@@ -101,13 +101,42 @@ def ordinal_index(text: str, count: int) -> int | None:
     return index if 0 <= index < count else None
 
 
+_PAPER_NOUNS = r"(?:papers?|ones?|results?|stud(?:y|ies)|articles?)"
+_PAPER_ORDINAL_RE = re.compile(
+    _ORDINAL_RE.pattern
+    + r"\s+(?:(?:cited|listed|retrieved|returned|mentioned)\s+)?"
+    + _PAPER_NOUNS
+    + r"\b",
+    re.IGNORECASE,
+)
+"""An ordinal that refers to a paper ("the second paper", "the 3rd one"), not "last week"."""
+_PAPER_REFERENCE_RE = re.compile(
+    r"\b(?:(?:that|this|the)\s+(?:paper|study|article|one|result)|it|its)\b", re.IGNORECASE
+)
+"""A reference to "the" previously cited paper; used only when exactly one was cited."""
+
+
+def _prior_citation(question: str, prior_citations: Sequence[str]) -> str | None:
+    """The previous turn's citation a lookup question refers to, else ``None``.
+
+    Only (a) an ordinal naming a paper ("the second paper") or (b) a reference word ("that
+    paper", "its") when exactly one paper was cited count; anything else is not a guess."""
+    match = _PAPER_ORDINAL_RE.search(question)
+    if match is not None:
+        index = ordinal_index(match.group(0), len(prior_citations))
+        return prior_citations[index] if index is not None else None
+    if len(prior_citations) == 1 and _PAPER_REFERENCE_RE.search(question):
+        return prior_citations[0]
+    return None
+
+
 def sanitize_route(
     decision: RouteDecision, question: str, prior_citations: Sequence[str] = ()
 ) -> tuple[Intent, Filters]:
     """Drop invalid categories, normalise the paper id, demote id-less lookups to search.
 
-    A lookup without an id falls back to an id in the question, then to the previous turn's
-    citations: the ordinal one ("the second paper"), else the first."""
+    A lookup without an id falls back to an id in the question, then to one of the previous
+    turn's citations (see :func:`_prior_citation`); otherwise it becomes a search."""
     categories = [c for c in (decision.categories or []) if is_valid_category(c)] or None
     paper_id = normalize_id(decision.paper_id) if decision.paper_id else None
     intent: Intent = decision.intent
@@ -115,9 +144,8 @@ def sanitize_route(
         ids = find_arxiv_ids(question)
         paper_id = ids[0] if ids else None
     if intent == "lookup" and not paper_id and prior_citations:
-        has_ordinal = _ORDINAL_RE.search(question) is not None
-        index = ordinal_index(question, len(prior_citations)) if has_ordinal else 0
-        paper_id = normalize_id(prior_citations[index]) if index is not None else None
+        prior = _prior_citation(question, prior_citations)
+        paper_id = normalize_id(prior) if prior is not None else None
     if intent == "lookup" and not paper_id:
         intent = "search"
     return intent, Filters(categories=categories, since=decision.since, paper_id=paper_id)

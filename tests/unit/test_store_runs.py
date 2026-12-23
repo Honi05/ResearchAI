@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -90,7 +91,7 @@ def test_record_eval_results(tmp_path: Path) -> None:
                 EvalResult(eval_id="e1", run_id="r1", question_id="q1", metric="mrr", score=0.5),
             ]
         )
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn:
         rows = conn.execute(
             "SELECT eval_id, run_id, question_id, metric, score FROM eval_results ORDER BY metric"
         ).fetchall()

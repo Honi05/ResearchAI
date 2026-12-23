@@ -103,11 +103,41 @@ def test_sanitize_route_lookup_falls_back_to_previous_citations() -> None:
     prior = ["2401.00001", "2401.00002"]
     lookup = RouteDecision(intent="lookup")
     assert sanitize_route(lookup, "What about the second paper?", prior)[1].paper_id == prior[1]
-    assert sanitize_route(lookup, "tell me more about that paper", prior)[1].paper_id == prior[0]
+    assert sanitize_route(lookup, "and the last one?", prior)[1].paper_id == prior[1]
+    # a reference word is ambiguous with two prior citations: search, don't guess
+    intent, filters = sanitize_route(lookup, "tell me more about that paper", prior)
+    assert (intent, filters.paper_id) == ("search", None)
     intent, filters = sanitize_route(lookup, "and the fourth paper?", prior)
     assert (intent, filters.paper_id) == ("search", None)  # out-of-range ordinal: no guess
     explicit = RouteDecision(intent="lookup", paper_id="2402.00009")
     assert sanitize_route(explicit, "the second paper", prior)[1].paper_id == "2402.00009"
+
+
+def test_sanitize_route_lookup_fallback_needs_a_paper_reference() -> None:
+    prior = ["2401.00001", "2401.00002"]
+    lookup = RouteDecision(intent="lookup")
+    # no ordinal/reference to a prior paper: a named paper is a search, not prior[0]
+    intent, filters = sanitize_route(lookup, "Tell me about the Mamba paper", prior)
+    assert (intent, filters.paper_id) == ("search", None)
+    # "last week" / "at last" are not ordinals that pick a paper
+    question = "what did the paper published last week find"
+    assert sanitize_route(lookup, question, prior) == ("search", Filters())
+    assert sanitize_route(lookup, "at last, what is BM25?", prior)[0] == "search"
+    assert sanitize_route(lookup, "the second paper", prior)[1].paper_id == prior[1]
+    assert sanitize_route(lookup, "the 1st study", prior)[1].paper_id == prior[0]
+
+
+def test_sanitize_route_single_prior_citation_resolves_reference_words() -> None:
+    lookup = RouteDecision(intent="lookup")
+    only = ["2401.00007"]
+    assert sanitize_route(lookup, "what are its limitations?", only) == (
+        "lookup",
+        Filters(paper_id="2401.00007"),
+    )
+    assert sanitize_route(lookup, "summarize that paper", only)[1].paper_id == only[0]
+    assert sanitize_route(lookup, "Tell me about the Mamba approach", only)[0] == "search"
+    # "item" does not contain the word "it"
+    assert sanitize_route(lookup, "what is an item embedding", only)[0] == "search"
 
 
 def test_history_text_keeps_cited_list_untruncated() -> None:

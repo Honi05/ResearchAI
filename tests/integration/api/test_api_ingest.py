@@ -90,3 +90,50 @@ async def test_ingest_while_busy_is_409(client: httpx.AsyncClient, app: Any) -> 
         r = await client.post("/api/ingest", json={"category": "cs.AI"})
     assert r.status_code == 409
     assert "already running" in r.json()["detail"][0]
+
+
+async def test_ingest_rejects_cross_site_form_post(
+    client: httpx.AsyncClient, fake_ingest: Any
+) -> None:
+    # what a malicious page's auto-submitting <form> sends: no HX-Request, cross-site
+    r = await client.post(
+        "/api/ingest", data={"category": "cs.CL"}, headers={"Sec-Fetch-Site": "cross-site"}
+    )
+    assert r.status_code == 403
+    assert r.json() == {"detail": ["Cross-site requests are not allowed."]}
+    assert fake_ingest.calls == []
+
+
+async def test_ingest_rejects_cross_site_even_with_json_or_htmx(
+    client: httpx.AsyncClient, fake_ingest: Any
+) -> None:
+    cross = {"Sec-Fetch-Site": "cross-site"}
+    r = await client.post("/api/ingest", json={"category": "cs.CL"}, headers=cross)
+    assert r.status_code == 403
+    r = await client.post("/api/ingest", data={"category": "cs.CL"}, headers={**HX, **cross})
+    assert r.status_code == 403
+    assert "Cross-site requests are not allowed." in r.text
+    assert "text/html" in r.headers["content-type"]
+    assert fake_ingest.calls == []
+
+
+async def test_ingest_form_post_without_htmx_header_is_rejected(
+    client: httpx.AsyncClient, fake_ingest: Any
+) -> None:
+    r = await client.post("/api/ingest", data={"category": "cs.CL"})
+    assert r.status_code == 403
+    assert "HX-Request" in r.json()["detail"][0]
+    r = await client.post(
+        "/api/ingest", content=b'{"category": "cs.CL"}', headers={"content-type": "text/plain"}
+    )
+    assert r.status_code == 403
+    assert fake_ingest.calls == []
+
+
+async def test_ingest_same_origin_htmx_form_is_allowed(
+    client: httpx.AsyncClient, fake_ingest: Any
+) -> None:
+    headers = {**HX, "Sec-Fetch-Site": "same-origin"}
+    r = await client.post("/api/ingest", data={"category": "cs.CL"}, headers=headers)
+    assert r.status_code == 200
+    assert len(fake_ingest.calls) == 1

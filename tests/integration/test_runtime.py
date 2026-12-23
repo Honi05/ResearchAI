@@ -9,6 +9,7 @@ import pytest
 from radar.config import Settings
 from radar.graph.recorder import MemoryRunRecorder
 from radar.graph.runtime import RadarRunError, open_runtime
+from radar.models import Filters, Hit, NodeTiming
 from radar.testing.fakes import FakeRadarTools, ScriptedChatModel, make_hit, make_paper
 
 A, B = "2401.00001", "2401.00002"
@@ -90,7 +91,10 @@ async def test_unknown_variant_rejected(tmp_path: Path) -> None:
 
 
 @pytest.mark.filterwarnings("error")
-async def test_two_turn_thread_no_deserialization_warnings(tmp_path: Path) -> None:
+async def test_two_turn_thread_restores_radar_types(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING)
     async with open_runtime(
         settings_for(tmp_path),
         model=ScriptedChatModel(responses=script() + script()),
@@ -99,3 +103,10 @@ async def test_two_turn_thread_no_deserialization_warnings(tmp_path: Path) -> No
     ) as runtime:
         await runtime.ask("First?", thread_id="w")
         await runtime.ask("Second?", thread_id="w")
+        graph = runtime.graph  # type: ignore[attr-defined]
+        state = await graph.aget_state({"configurable": {"thread_id": "w"}})
+    values = state.values
+    assert values["hits"] and all(isinstance(h, Hit) for h in values["hits"])
+    assert values["timings"] and all(isinstance(t, NodeTiming) for t in values["timings"])
+    assert isinstance(values["filters"], Filters)
+    assert "Blocked deserialization" not in caplog.text

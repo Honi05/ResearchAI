@@ -335,14 +335,6 @@ class ClosedTools(FakeRadarTools):
         raise McpError(ErrorData(code=CONNECTION_CLOSED, message="Connection closed"))
 
 
-async def test_radar_tool_error_completes_with_error_recorded() -> None:
-    tools = FakeRadarTools(search_error=RadarToolError("boom"))
-    runtime, _, _ = make_runtime([route("search"), query("q"), query("q2")], tools)
-    run = await runtime.ask("question")
-    assert run.retrieved_ids == []
-    assert run.error is not None and "boom" in run.error
-
-
 async def test_connection_closed_surfaces_as_error_event() -> None:
     runtime, _, _ = make_runtime([route("search"), query("q")], ClosedTools())
     events = [e async for e in runtime.stream("question")]

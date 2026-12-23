@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import importlib
 import logging
-from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -54,21 +54,27 @@ def make_serde() -> JsonPlusSerializer:
 
 
 class Runtime:
-    """Common interface for the graph runtime and the ReAct baseline (Plan 05)."""
+    """Common interface for the graph runtime and the ReAct baseline (Plan 05).
+
+    Note: tool_ms is approximate under concurrent asks on one Runtime (shared tools counter).
+    """
 
     variant: Variant
     model_name: str
 
-    def stream(self, question: str, thread_id: str | None = None) -> AsyncIterator[GraphEvent]:
+    def stream(
+        self, question: str, thread_id: str | None = None
+    ) -> AsyncGenerator[GraphEvent, None]:
         """Yield ``node``/``token`` events, then exactly one ``final`` or ``error`` event."""
         raise NotImplementedError
 
     async def ask(self, question: str, thread_id: str | None = None) -> RunRecord:
-        async for event in self.stream(question, thread_id):
-            if event.type == "final":
-                return RunRecord.model_validate(event.data["run"])
-            if event.type == "error":
-                raise RadarRunError(str(event.data.get("message", "unknown error")))
+        async with aclosing(self.stream(question, thread_id)) as events:
+            async for event in events:
+                if event.type == "final":
+                    return RunRecord.model_validate(event.data["run"])
+                if event.type == "error":
+                    raise RadarRunError(str(event.data.get("message", "unknown error")))
         raise RadarRunError("run ended without a final event")
 
 
@@ -88,7 +94,7 @@ class GraphRuntime(Runtime):
 
     async def stream(
         self, question: str, thread_id: str | None = None
-    ) -> AsyncIterator[GraphEvent]:
+    ) -> AsyncGenerator[GraphEvent, None]:
         question = question.strip()
         if not question:
             yield error_event("question must not be empty")

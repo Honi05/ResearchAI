@@ -177,3 +177,14 @@ def mcp_command(
         except ValueError as exc:
             raise typer.BadParameter(str(exc), param_hint="--http") from exc
     mcp_server.run_server(get_settings(), http=http, allow_write=allow_write)
+
+
+# --- Plan 04: ask / chat ----------------------------------------------------
+def _register_plan04_commands() -> None:
+    from radar.cli_ask import ask_command, chat_command
+
+    app.command("ask")(ask_command)
+    app.command("chat")(chat_command)
+
+
+_register_plan04_commands()

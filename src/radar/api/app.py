@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from radar.api.ingest import arxiv_ingest
+from radar.api.routes_ask import router as ask_router
 from radar.api.routes_data import router as data_router
 from radar.api.state import IngestFn, RadarAppState, RuntimeFactory, ToolsFactory
 from radar.api.templating import STATIC_DIR
@@ -58,4 +59,5 @@ def create_app(
     app = FastAPI(title="Research Radar", version="0.1.0", lifespan=lifespan)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(data_router)
+    app.include_router(ask_router)
     return app

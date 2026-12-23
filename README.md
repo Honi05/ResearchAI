@@ -238,9 +238,8 @@ Other environment variables:
 Code CLI in headless mode, so usage counts against your own Claude subscription. It exists for the
 developer's own local experimentation. Do not use it to serve other people or inside a deployed
 service, and check Anthropic's current terms for your plan before relying on it. Every LLM call
-starts a CLI process, so latency includes process start-up overhead on top of model time. In informal
-local runs a call took a few seconds and a full question tens of seconds; see the eval results for
-measured latency. Compare against an API backend before drawing latency conclusions. The CLI has no native tool calling, so structured
+starts a CLI process, so latency includes process start-up overhead on top of model time. In the
+full eval run a question took 55 s at p50 and 121 s at p95 (see [Evaluation](#evaluation)). Compare against an API backend before drawing latency conclusions. The CLI has no native tool calling, so structured
 outputs use a JSON-instruction plus Pydantic-parse fallback with one repair retry, and the ReAct
 baseline needs a tool-calling backend.
 
@@ -366,9 +365,47 @@ Sources: [reports/20261223T201230Z.md](reports/20261223T201230Z.md),
 **End-to-end answer quality and latency.**
 
 <!-- EVAL-FULL:START -->
-The full end-to-end eval run (graph variant, answering and judging with `claude-code:haiku`, all
-40 items: routing accuracy, citation validity, refusal correctness, correctness, faithfulness and
-latency) is in progress. Its results will be added here once the run completes.
+Full end-to-end run of the explicit graph (`--variant graph`) on 2026-12-23: all 40 golden items,
+answering with `claude-code:haiku` and judged by `claude-code:haiku`, over the 1,686-paper corpus.
+This ran on the `claude-code` backend (a local subscription, so the cost table shows $0 because no
+price is configured for it). Report: [reports/20261223T210826Z.md](reports/20261223T210826Z.md).
+**Caveat:** the judge is the same model family as the answerer, which can inflate correctness and
+faithfulness scores (self-preference bias), and 40 items is a small sample. Treat the numbers as
+indicative, not as a benchmark.
+
+| recall@5 | MRR | nDCG@5 | routing | citation validity | refusal correctness | correctness | faithfulness |
+|---|---|---|---|---|---|---|---|
+| 0.940 | 0.890 | 0.890 | 0.950 | 1.000 | 0.975 | 0.758 | 0.933 |
+
+| Type (items) | recall@5 | routing | refusal correctness | correctness | faithfulness |
+|---|---|---|---|---|---|
+| single-fact (8) | 1.000 | 1.000 | 1.000 | 0.938 | 1.000 |
+| topic (6) | 0.917 | 1.000 | 1.000 | 0.667 | 0.917 |
+| filtered (6) | 1.000 | 1.000 | 1.000 | 0.708 | 0.917 |
+| lookup (5) | n/a | 1.000 | 1.000 | 0.900 | 1.000 |
+| paraphrase (5) | 0.800 | 1.000 | 0.800 | 0.500 | 0.800 |
+| unanswerable (5) | n/a | 0.600 | 1.000 | n/a | n/a |
+| out-of-scope (5) | n/a | 1.000 | 1.000 | n/a | n/a |
+
+| Latency (40 runs) | p50 | p95 | mean LLM time per run | mean MCP tool time per run | retry rate | error rate |
+|---|---|---|---|---|---|---|
+| end to end | 55.2 s | 120.7 s | 56.7 s | 121 ms | 55% | 0% |
+
+What this shows:
+
+- **Retrieval inside the graph beats raw BM25.** recall@5 is 0.940 in the graph vs 0.833 for raw
+  BM25 on the same corpus, because `plan_query` and the rewrite loop repair weak queries. The
+  retry rate says why: 55% of runs needed a second retrieval attempt.
+- **Paraphrase is the weakest type** on every measure (correctness 0.500, recall@5 0.800), which
+  fits the earlier retrieval-only result: a keyword engine struggles with vocabulary gaps.
+- **Unanswerable routing is 0.6, but refusal correctness is 1.000.** Two unanswerable questions were
+  routed to `search` rather than flagged up front, yet the system still declined to answer them.
+- **Citations were never invalid** (1.000): the deterministic check plus grounding in retrieved
+  papers holds up. Correctness (0.758) is the lowest answer metric, with topic and filtered
+  questions the main losses.
+- **Latency is dominated by the LLM calls**, not retrieval: MCP tool time averages 121 ms per run
+  against 56.7 s of LLM time. On `claude-code` every call also pays Claude Code CLI process
+  overhead, so these latencies are not representative of an API backend.
 <!-- EVAL-FULL:END -->
 
 | Variant | Status |

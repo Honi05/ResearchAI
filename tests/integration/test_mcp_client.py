@@ -181,6 +181,18 @@ def test_mcp_connection_stdio(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     assert mcp_connection(settings, allow_write=True)["args"][-1] == "--allow-write"
 
 
+def test_mcp_connection_child_log_level_defaults_to_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("RADAR_LOG_LEVEL", raising=False)
+    settings = Settings(_env_file=None, db_path=tmp_path / "x.db")
+    assert settings.log_level == "INFO"
+    assert mcp_connection(settings)["env"]["RADAR_LOG_LEVEL"] == "WARNING"
+    monkeypatch.setenv("RADAR_LOG_LEVEL", "INFO")
+    explicit = Settings(_env_file=None, db_path=tmp_path / "x.db")
+    assert mcp_connection(explicit)["env"]["RADAR_LOG_LEVEL"] == "INFO"
+
+
 def test_mcp_connection_http() -> None:
     settings = Settings(mcp_transport="http", mcp_url="http://radar-mcp:8765/mcp")
     assert mcp_connection(settings) == {

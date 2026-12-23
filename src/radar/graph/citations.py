@@ -43,5 +43,31 @@ def check_citations(
     return kept, flagged
 
 
+_BRACKET_RE = re.compile(r"[ \t]*\[([^\[\]\n]+)\]")
+
+
+def strip_citations(text: str, ids: Iterable[str]) -> str:
+    """Remove inline ``[id]`` markers for ``ids`` from ``text``; other text is untouched.
+
+    ``[A, B]`` with only ``B`` in ``ids`` becomes ``[A]``; a marker left empty is dropped
+    together with the whitespace before it.
+    """
+    drop = {normalize_id(i) for i in ids}
+    if not drop:
+        return text
+
+    def replace(match: re.Match[str]) -> str:
+        parts = [p.strip() for p in re.split(r"[,;]", match.group(1))]
+        kept = [p for p in parts if normalize_id(p) not in drop]
+        if len(kept) == len(parts):
+            return match.group(0)
+        if not kept:
+            return ""
+        prefix = match.group(0)[: match.start(1) - match.start(0) - 1]
+        return f"{prefix}[{', '.join(kept)}]"
+
+    return _BRACKET_RE.sub(replace, text)
+
+
 def arxiv_url(paper_id: str) -> str:
     return f"https://arxiv.org/abs/{paper_id}"

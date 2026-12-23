@@ -30,6 +30,7 @@ from radar.models import Hit, KBStats, Paper
 from radar.tracing.mcp_timing import ToolTimer, ToolTimingInterceptor
 
 SERVER_KEY = "radar"
+CHILD_DEFAULT_LOG_LEVEL = "WARNING"
 _TOOL_ERROR_PREFIX_RE = re.compile(r"^Error executing tool \S+: ")
 _HITS_ADAPTER: TypeAdapter[list[Hit]] = TypeAdapter(list[Hit])
 
@@ -165,7 +166,11 @@ def mcp_connection(settings: Settings, *, allow_write: bool = False) -> dict[str
         return {"transport": "streamable_http", "url": settings.mcp_url}
     env = {key: value for key, value in os.environ.items() if key.startswith("RADAR_")}
     env["RADAR_DB_PATH"] = str(settings.db_path.resolve())
-    env["RADAR_LOG_LEVEL"] = settings.log_level
+    # The child logs to stderr, which the terminal shows: keep it quiet (WARNING) unless a
+    # level was chosen explicitly (RADAR_LOG_LEVEL in the environment or .env, or in code;
+    # pydantic-settings records all of these in model_fields_set).
+    explicit = "log_level" in settings.model_fields_set
+    env["RADAR_LOG_LEVEL"] = settings.log_level if explicit else CHILD_DEFAULT_LOG_LEVEL
     env["PYTHONIOENCODING"] = "utf-8"
     args = ["-m", "radar", "mcp"]
     if allow_write:

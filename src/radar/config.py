@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -17,8 +18,8 @@ class Settings(BaseSettings):
     checkpoint_path: Path = Path("data/checkpoints.db")
     mcp_transport: Literal["stdio", "http"] = "stdio"
     mcp_url: str = "http://127.0.0.1:8765/mcp"
-    max_attempts: int = 2
-    top_k: int = 5
+    max_attempts: int = Field(2, ge=1, le=5)
+    top_k: int = Field(5, ge=1, le=20)
     log_level: str = "INFO"
 
 

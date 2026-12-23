@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from radar.config import Settings, get_settings
 
@@ -74,3 +75,27 @@ def test_env_example_lists_exactly_the_settings_fields() -> None:
         if line.startswith("RADAR_")
     }
     assert keys == set(Settings.model_fields)
+
+
+@pytest.mark.parametrize(
+    ("var", "value"),
+    [
+        ("RADAR_TOP_K", "0"),
+        ("RADAR_TOP_K", "21"),
+        ("RADAR_MAX_ATTEMPTS", "0"),
+        ("RADAR_MAX_ATTEMPTS", "6"),
+    ],
+)
+def test_out_of_range_numbers_are_rejected(
+    monkeypatch: pytest.MonkeyPatch, var: str, value: str
+) -> None:
+    monkeypatch.setenv(var, value)
+    with pytest.raises(ValidationError):
+        get_settings()
+
+
+def test_range_bounds_are_inclusive() -> None:
+    s = Settings(_env_file=None, top_k=20, max_attempts=5)
+    assert (s.top_k, s.max_attempts) == (20, 5)
+    s = Settings(_env_file=None, top_k=1, max_attempts=1)
+    assert (s.top_k, s.max_attempts) == (1, 1)

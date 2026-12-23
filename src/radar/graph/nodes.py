@@ -24,7 +24,7 @@ from langgraph.constants import TAG_NOSTREAM
 
 from radar.config import Settings
 from radar.graph import prompts
-from radar.graph.citations import check_citations, find_arxiv_ids, normalize_id
+from radar.graph.citations import check_citations, find_arxiv_ids, normalize_id, strip_citations
 from radar.graph.recorder import RunRecorder
 from radar.graph.schemas import (
     GeneratedAnswer,
@@ -285,16 +285,17 @@ def make_nodes(deps: GraphDeps) -> dict[str, NodeFn]:
             return {"paper": None, "hits": [], "relevant_ids": []}
         return {"paper": paper, "hits": [_hit_from_paper(paper)], "relevant_ids": [paper.id]}
 
+    async def load_paper(hit: Hit, config: RunnableConfig) -> Paper:
+        try:
+            paper = await deps.tools.get_paper(hit.id)
+        except RadarToolError as exc:
+            metrics_from_config(config).add_error("generate", f"get_paper({hit.id}): {exc}")
+            paper = None
+        return paper if paper is not None else _paper_from_hit(hit)
+
     async def load_papers(hits: list[Hit], config: RunnableConfig) -> list[Paper]:
-        papers: list[Paper] = []
-        for hit in hits:
-            try:
-                paper = await deps.tools.get_paper(hit.id)
-            except RadarToolError as exc:
-                metrics_from_config(config).add_error("generate", f"get_paper({hit.id}): {exc}")
-                paper = None
-            papers.append(paper if paper is not None else _paper_from_hit(hit))
-        return papers
+        """Full abstracts for ``hits``, fetched concurrently (order preserved)."""
+        return list(await asyncio.gather(*(load_paper(hit, config) for hit in hits)))
 
     @timed("generate")
     async def generate(state: RadarState, config: RunnableConfig) -> dict[str, Any]:
@@ -340,10 +341,16 @@ def make_nodes(deps: GraphDeps) -> dict[str, NodeFn]:
 
     @timed("check_citations")
     async def check_citations_node(state: RadarState, config: RunnableConfig) -> dict[str, Any]:
-        cited = [*state.get("citations", []), *find_arxiv_ids(state.get("answer", ""))]
+        answer = state.get("answer", "")
+        cited = [*state.get("citations", []), *find_arxiv_ids(answer)]
         allowed = [h.id for h in state.get("hits", [])]
         kept, flagged = check_citations(cited, allowed)
-        return {"citations": kept, "flagged_citations": flagged}
+        # Flagged ids must not stay visible as citations in the answer prose either.
+        return {
+            "answer": strip_citations(answer, flagged),
+            "citations": kept,
+            "flagged_citations": flagged,
+        }
 
     @timed("refuse")
     async def refuse(state: RadarState, config: RunnableConfig) -> dict[str, Any]:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import logging
 from collections.abc import AsyncGenerator, AsyncIterator
@@ -26,7 +27,7 @@ from radar.graph.state import RadarState, initial_state
 from radar.kb.store import KnowledgeBase
 from radar.llm.factory import get_chat_model
 from radar.mcp_client import RadarTools, open_radar_tools
-from radar.models import RunRecord, Variant
+from radar.models import NodeTiming, RunRecord, Variant
 from radar.tracing.langsmith import run_config
 from radar.tracing.timing import METRICS_KEY, LLMTimingCallback, RunMetrics
 
@@ -86,11 +87,46 @@ class GraphRuntime(Runtime):
         tools: RadarTools,
         model_name: str,
         variant: Variant = "graph",
+        recorder: RunRecorder | None = None,
     ) -> None:
         self.graph = graph
         self.tools = tools
         self.model_name = model_name
         self.variant = variant
+        self.recorder = recorder  # records runs that fail before the graph's record_run node
+
+    async def _record_failed_run(
+        self,
+        *,
+        run_id: str,
+        thread_id: str,
+        question: str,
+        metrics: RunMetrics,
+        timings: list[NodeTiming],
+        error: str,
+    ) -> None:
+        if self.recorder is None:
+            return
+        run = RunRecord(
+            run_id=run_id,
+            thread_id=thread_id,
+            variant=self.variant,
+            question=question,
+            answer="",
+            model=self.model_name,
+            created_at=metrics.started_at,
+            total_ms=metrics.elapsed_ms(),
+            llm_ms=metrics.llm_ms,
+            tool_ms=max(0.0, self.tools.tool_ms - metrics.tool_ms_start),
+            tokens_in=metrics.tokens_in,
+            tokens_out=metrics.tokens_out,
+            error="; ".join([*metrics.errors, error]),
+            node_timings=timings,
+        )
+        try:
+            await asyncio.to_thread(self.recorder.record, run)
+        except Exception:
+            logger.exception("recording failed run %s failed", run_id)
 
     async def stream(
         self, question: str, thread_id: str | None = None
@@ -110,6 +146,7 @@ class GraphRuntime(Runtime):
             callbacks=[LLMTimingCallback(metrics)],
         )
         config["configurable"][METRICS_KEY] = metrics
+        timings: list[NodeTiming] = []
         try:
             async for item in self.graph.astream(
                 cast(RadarState, initial_state(question, run_id)), config, stream_mode=STREAM_MODES
@@ -119,6 +156,8 @@ class GraphRuntime(Runtime):
                 if mode == "updates":
                     for node, update in chunk.items():
                         if not node.startswith("__"):
+                            if isinstance(update, dict):
+                                timings.extend(update.get("timings") or [])
                             yield node_event(node, update)
                 elif mode == "messages":
                     message, metadata = chunk
@@ -127,7 +166,17 @@ class GraphRuntime(Runtime):
                         yield event
         except Exception as exc:
             logger.exception("graph run %s failed", run_id)
-            yield error_event(f"{type(exc).__name__}: {exc}", run_id=run_id, thread_id=thread_id)
+            message = f"{type(exc).__name__}: {exc}"
+            if metrics.record is None:  # record_run did not get to run (spec section 12)
+                await self._record_failed_run(
+                    run_id=run_id,
+                    thread_id=thread_id,
+                    question=question,
+                    metrics=metrics,
+                    timings=timings,
+                    error=message,
+                )
+            yield error_event(message, run_id=run_id, thread_id=thread_id)
             return
         if metrics.record is None:
             yield error_event("run finished without a record", run_id=run_id, thread_id=thread_id)
@@ -207,4 +256,4 @@ async def open_runtime(
             model_name=settings.model,
             checkpointer=checkpointer,
         )
-        yield GraphRuntime(graph, tools=tools, model_name=settings.model)
+        yield GraphRuntime(graph, tools=tools, model_name=settings.model, recorder=recorder)

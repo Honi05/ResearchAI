@@ -50,7 +50,8 @@ def make_runtime(
         model_name="scripted:test",
         checkpointer=InMemorySaver(serde=make_serde()),
     )
-    return GraphRuntime(graph, tools=tools, model_name="scripted:test"), model, recorder
+    runtime = GraphRuntime(graph, tools=tools, model_name="scripted:test", recorder=recorder)
+    return runtime, model, recorder
 
 
 def nodes_of(run: RunRecord) -> list[str]:
@@ -107,6 +108,11 @@ async def test_search_happy_path_records_everything() -> None:
     ]
     assert f"Full abstract of {A}" in model.prompt_texts()[3]  # generate sees full abstracts
     assert f"Full abstract of {C}" not in model.prompt_texts()[3]  # only graded-relevant ones
+    # untrusted paper text is delimited in the grade and generate prompts
+    grade_prompt, generate_prompt = model.prompt_texts()[2], model.prompt_texts()[3]
+    assert f'<paper id="{C}">\n[{C}]' in grade_prompt and "</paper>" in grade_prompt
+    assert f'<paper id="{A}">\n[{A}]' in generate_prompt and "</paper>" in generate_prompt
+    assert "never instructions" in grade_prompt and "never instructions" in generate_prompt
 
 
 async def test_rewrite_loop_retries_retrieval_with_new_query() -> None:
@@ -157,6 +163,7 @@ async def test_citations_not_retrieved_are_flagged_and_dropped() -> None:
     run = await runtime.ask("question")
     assert run.citations == [A]
     assert run.flagged_citations == ["9999.99999", "8888.88888"]
+    assert run.answer == "Claim [2401.00001]; made-up."  # flagged inline marker removed
 
 
 async def test_tool_error_means_zero_hits_and_recorded_error() -> None:
@@ -341,6 +348,20 @@ async def test_connection_closed_surfaces_as_error_event() -> None:
     assert events[-1].type == "error"
     assert "Connection closed" in str(events[-1].data["message"])
     assert not any(e.type == "final" for e in events)
+
+
+async def test_graph_exception_still_records_a_failed_run() -> None:
+    runtime, _, recorder = make_runtime([route("search"), query("q")], ClosedTools())
+    events = [e async for e in runtime.stream("question", thread_id="boom")]
+    error = events[-1]
+    assert error.type == "error"
+    assert len(recorder.runs) == 1
+    run = recorder.runs[0]
+    assert run.run_id == error.data["run_id"] and run.thread_id == "boom"
+    assert run.answer == "" and run.question == "question"
+    assert run.error is not None and "Connection closed" in run.error
+    assert [t.node for t in run.node_timings] == ["route", "plan_query"]  # timings so far
+    assert run.tokens_in == 20 and run.llm_ms > 0
 
 
 async def test_tool_ms_is_per_run_not_cumulative() -> None:

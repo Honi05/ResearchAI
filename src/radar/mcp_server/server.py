@@ -8,18 +8,22 @@ Tools return Pydantic models, so FastMCP publishes an `outputSchema` and returns
 from __future__ import annotations
 
 import logging
+import sys
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ResourceError, ToolError
+from mcp.server.transport_security import TransportSecuritySettings
 
+from radar.config import Settings
 from radar.ingest.arxiv_client import ArxivClient
 from radar.ingest.service import IngestService
 from radar.kb.store import KnowledgeBase
 from radar.mcp_server.errors import UNKNOWN_PAPER_PREFIX
 from radar.mcp_server.validation import (
     normalize_paper_id,
+    parse_http_addr,
     parse_since,
     validate_categories,
     validate_category,
@@ -32,6 +36,7 @@ from radar.models import Hit, IngestResult, KBStats, Paper
 logger = logging.getLogger(__name__)
 
 SERVER_NAME = "research-radar"
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 INSTRUCTIONS = """\
 Research Radar: a local knowledge base of recent arXiv papers (titles + abstracts).
@@ -180,3 +185,49 @@ def build_server(
         )
 
     return mcp
+
+
+def configure_logging(level: str) -> None:
+    """Send all logging to stderr; stdout is the MCP stdio channel and must stay clean."""
+    logging.basicConfig(
+        stream=sys.stderr,
+        level=level.upper(),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        force=True,
+    )
+    if level.upper() != "DEBUG":
+        # The SDK logs every request at INFO ("Processing request of type ...").
+        logging.getLogger("mcp").setLevel(logging.WARNING)
+
+
+def transport_security_for(host: str) -> TransportSecuritySettings | None:
+    """DNS-rebinding protection on loopback; off for 0.0.0.0 (docker), where Host varies."""
+    if host in LOOPBACK_HOSTS:
+        return TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=["127.0.0.1:*", "localhost:*", "[::1]:*"],
+            allowed_origins=["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"],
+        )
+    return None
+
+
+def run_server(settings: Settings, *, http: str | None = None, allow_write: bool = False) -> None:
+    """Serve on stdio when `http` is None, else streamable HTTP at http://HOST:PORT/mcp."""
+    configure_logging(settings.log_level)
+    kb = KnowledgeBase(settings.db_path)
+    try:
+        server = build_server(kb, allow_write=allow_write)
+        if http is None:
+            logger.info("research-radar MCP server on stdio (db=%s)", settings.db_path)
+            server.run("stdio")
+            return
+        host, port = parse_http_addr(http)
+        server.settings.host = host
+        server.settings.port = port
+        server.settings.transport_security = transport_security_for(host)
+        logger.info(
+            "research-radar MCP server on http://%s:%d/mcp (db=%s)", host, port, settings.db_path
+        )
+        server.run("streamable-http")
+    finally:
+        kb.close()

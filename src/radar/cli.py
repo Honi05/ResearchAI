@@ -149,3 +149,31 @@ def kb_stats_command() -> None:
     console = Console()
     for table in _stats_tables(stats):
         console.print(table)
+
+
+# --- Plan 03: MCP server -----------------------------------------------------------------
+@app.command("mcp")
+def mcp_command(
+    http: Annotated[
+        str | None,
+        typer.Option(
+            "--http",
+            metavar="ADDR",
+            help="Serve streamable HTTP on HOST:PORT or :PORT (127.0.0.1) instead of stdio.",
+        ),
+    ] = None,
+    allow_write: Annotated[
+        bool, typer.Option("--allow-write", help="Also expose the ingest_arxiv write tool.")
+    ] = False,
+) -> None:
+    """Run the Research Radar MCP server (stdio by default)."""
+    # Lazy imports: `radar mcp` is spawned once per session, so import time is startup latency.
+    from radar.mcp_server import server as mcp_server
+    from radar.mcp_server.validation import parse_http_addr
+
+    if http is not None:
+        try:
+            parse_http_addr(http)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc), param_hint="--http") from exc
+    mcp_server.run_server(get_settings(), http=http, allow_write=allow_write)

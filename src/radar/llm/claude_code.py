@@ -7,10 +7,13 @@ Each call spawns one CLI process: expect a few seconds of process overhead per c
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from typing import Any
 
@@ -19,11 +22,25 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.outputs import ChatGeneration, ChatResult
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from radar.llm._text import content_text
 
 DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant. Follow the user's instructions exactly."
+
+
+_MODEL_RE = re.compile(r"^[A-Za-z0-9._\-\[\]]+$")
+
+
+def _kill_tree(proc: Any) -> None:
+    """Kill the CLI process and its children (claude.CMD spawns a node child on Windows)."""
+    if sys.platform == "win32":
+        with contextlib.suppress(OSError):
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False
+            )
+    with contextlib.suppress(ProcessLookupError, OSError):
+        proc.kill()
 
 
 class ClaudeCodeError(RuntimeError):
@@ -120,6 +137,14 @@ class ClaudeCodeChatModel(BaseChatModel):
     cli_args_prefix: list[str] = Field(default_factory=list)
     """Arguments inserted right after the executable (tests: ``[".../fake_claude.py"]``)."""
 
+    @field_validator("model")
+    @classmethod
+    def _check_model(cls, value: str) -> str:
+        # The name reaches the command line through claude.CMD (cmd.exe): allow no specials.
+        if not _MODEL_RE.fullmatch(value):
+            raise ValueError(f"invalid model name {value!r}")
+        return value
+
     @property
     def _llm_type(self) -> str:
         return "claude-code"
@@ -184,22 +209,28 @@ class ClaudeCodeChatModel(BaseChatModel):
         **kwargs: Any,
     ) -> ChatResult:
         system, prompt = messages_to_prompt(messages)
-        with tempfile.TemporaryDirectory(prefix="radar-cc-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="radar-cc-", ignore_cleanup_errors=True) as tmp:
             system_file = os.path.join(tmp, "system.txt")
             with open(system_file, "w", encoding="utf-8") as fh:
                 fh.write(system)
+            proc = subprocess.Popen(
+                self.build_command(system_file),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                cwd=tmp,
+            )
             try:
-                proc = subprocess.run(
-                    self.build_command(system_file),
-                    input=prompt.encode("utf-8"),
-                    capture_output=True,
-                    timeout=self.timeout_s,
-                    cwd=tmp,
-                    check=False,
-                )
+                stdout, stderr = proc.communicate(prompt.encode("utf-8"), timeout=self.timeout_s)
             except subprocess.TimeoutExpired as exc:
+                _kill_tree(proc)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.communicate(timeout=5)
                 raise ClaudeCodeError(f"claude CLI timed out after {self.timeout_s}s") from exc
-        return self._result(proc.stdout, proc.stderr, proc.returncode, stop)
+            except BaseException:
+                _kill_tree(proc)
+                raise
+        return self._result(stdout, stderr, proc.returncode, stop)
 
     async def _agenerate(
         self,
@@ -209,7 +240,7 @@ class ClaudeCodeChatModel(BaseChatModel):
         **kwargs: Any,
     ) -> ChatResult:
         system, prompt = messages_to_prompt(messages)
-        with tempfile.TemporaryDirectory(prefix="radar-cc-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="radar-cc-", ignore_cleanup_errors=True) as tmp:
             system_file = os.path.join(tmp, "system.txt")
             with open(system_file, "w", encoding="utf-8") as fh:
                 fh.write(system)
@@ -230,8 +261,13 @@ class ClaudeCodeChatModel(BaseChatModel):
                     proc.communicate(prompt.encode("utf-8")), timeout=self.timeout_s
                 )
             except TimeoutError as exc:
-                proc.kill()
-                await proc.wait()
+                _kill_tree(proc)
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(proc.wait(), timeout=5)
                 raise ClaudeCodeError(f"claude CLI timed out after {self.timeout_s}s") from exc
+            except BaseException:  # includes CancelledError: never leak the CLI process
+                if proc.returncode is None:
+                    _kill_tree(proc)
+                raise
             returncode = proc.returncode if proc.returncode is not None else -1
         return self._result(stdout, stderr, returncode, stop)

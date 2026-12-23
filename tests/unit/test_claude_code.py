@@ -1,5 +1,9 @@
+import asyncio
 import json
+import os
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -143,3 +147,58 @@ def test_cli_resolved_via_which_for_windows_cmd_shims(monkeypatch: pytest.Monkey
     command = ClaudeCodeChatModel().build_command("sys.txt")
     assert command[0] == shim
     assert command[command.index("--system-prompt-file") + 1] == "sys.txt"
+
+
+def test_sync_timeout_returns_promptly(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "sleep")
+    start = time.monotonic()
+    with pytest.raises(ClaudeCodeError, match="timed out"):
+        fake_model(timeout_s=1.0).invoke("hi")
+    assert time.monotonic() - start < 10
+
+
+async def test_async_timeout_returns_promptly(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "sleep")
+    start = time.monotonic()
+    with pytest.raises(ClaudeCodeError, match="timed out"):
+        await fake_model(timeout_s=1.0).ainvoke("hi")
+    assert time.monotonic() - start < 10
+
+
+def _pid_alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        out = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True, check=False
+        ).stdout
+        return str(pid) in out
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+async def test_cancellation_kills_child(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    pid_file = tmp_path / "pid.txt"
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "sleep")
+    monkeypatch.setenv("FAKE_CLAUDE_PID_FILE", str(pid_file))
+    task = asyncio.create_task(fake_model(timeout_s=60).ainvoke("hi"))
+    for _ in range(100):
+        if pid_file.exists() and pid_file.read_text(encoding="utf-8"):
+            break
+        await asyncio.sleep(0.1)
+    pid = int(pid_file.read_text(encoding="utf-8"))
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    for _ in range(50):
+        if not _pid_alive(pid):
+            break
+        await asyncio.sleep(0.1)
+    assert not _pid_alive(pid)
+
+
+@pytest.mark.parametrize("name", ["son net", "a&b", 'x"y', "%PATH%", "a^b", ""])
+def test_invalid_model_name_rejected(name: str) -> None:
+    with pytest.raises(ValueError):
+        ClaudeCodeChatModel(model=name)

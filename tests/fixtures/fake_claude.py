@@ -18,6 +18,10 @@ import time
 def main() -> int:
     mode = os.environ.get("FAKE_CLAUDE_MODE", "echo")
     args = sys.argv[1:]
+    pid_file = os.environ.get("FAKE_CLAUDE_PID_FILE")
+    if pid_file:
+        with open(pid_file, "w", encoding="utf-8") as fh:
+            fh.write(str(os.getpid()))
     stdin = sys.stdin.buffer.read().decode("utf-8")
     if mode == "sleep":
         time.sleep(30)

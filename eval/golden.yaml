@@ -2,9 +2,10 @@
 # over eval/corpus.jsonl, then human-reviewed: questions, expected_ids and key_points were
 # checked against the abstracts and both BM25 and FTS5 candidates (`check-golden --show-hits`).
 - id: g001
-  question: In the zero-shot end-to-end spoken question answering study for the medical domain, how many
-    times fewer resources does the approach need than a cascade of a 1.3B LLM and a 1.55B ASR model, and
-    how much does it change average accuracy?
+  question: A study replaces the usual pipeline of a speech recognizer feeding a separate answer-selection
+    model with a single model that answers spoken health-care questions directly, without task-specific
+    training. How many times fewer resources does it need than a cascade of a 1.3B LLM and a 1.55B ASR
+    model, and how does average accuracy change?
   type: single-fact
   expected_intent: search
   expected_ids:
@@ -88,9 +89,8 @@
   - They are compared to driving while focused on the rearview mirror
   should_refuse: false
 - id: g008
-  question: In the CTC-based ASR paper that proposes self-knowledge distillation to reduce frame-level
-    alignment disagreement, what component is used as the student model in place of a separate student
-    network?
+  question: In a speech recognition paper that tackles teacher and student models disagreeing on the per-frame
+    timing of their outputs, what do the authors use as the student instead of a separate student network?
   type: single-fact
   expected_intent: search
   expected_ids:
@@ -242,7 +242,7 @@
     since: '2024-06-05'
   should_refuse: false
 - id: g017
-  question: Find a cs.AI paper from June 11, 2024 onward that learns the reward model and the policy jointly
+  question: Find a cs.AI paper from June 9, 2024 onward that learns the reward model and the policy jointly
     from both demonstrations and preferences. What problems of the multi-stage RLHF pipeline does it target?
   type: filtered
   expected_intent: search
@@ -257,11 +257,12 @@
   expected_filters:
     categories:
     - cs.AI
-    since: '2024-06-11'
+    since: '2024-06-09'
   should_refuse: false
 - id: g018
-  question: Is there a cs.AI paper since June 10, 2024 on learning adaptive brain stimulation policies
-    with reinforcement learning? What does it propose?
+  question: Is there a cs.AI paper since June 10, 2024 on learning patient-specific stimulation policies
+    that steer abnormal neural activity in conditions like Parkinson's disease or post-stroke motor deficits?
+    What does it propose?
   type: filtered
   expected_intent: search
   expected_ids:
@@ -279,26 +280,29 @@
     since: '2024-06-10'
   should_refuse: false
 - id: g019
-  question: Which cs.CL paper since June 4, 2024 uses speculative decoding to run 50B+ parameter LLMs
-    on consumer GPUs with offloading, and what generation speeds does it report?
+  question: Which cs.CL papers published since June 5, 2024 use speculative decoding to speed up LLM generation,
+    and how do they produce or control the draft tokens?
   type: filtered
   expected_intent: search
   expected_ids:
-  - '2406.02532'
+  - '2406.03853'
+  - '2406.07368'
   key_points:
-  - SpecExec is a parallel decoding method that can generate up to 20 tokens per target model iteration
-  - The draft model's most probable continuations build a cache tree that the target model validates in
-    a single pass
-  - 50B+ LLMs run on consumer GPUs with RAM offloading at 4-6 tokens/s with 4-bit quantization or 2-3
-    tokens/s with 16-bit weights
+  - Early-exiting Speculative Decoding (EESD) drafts tokens with the first N layers of the LLM plus early-exiting
+    structures, improved by self-distillation
+  - EESD uses Thompson Sampling to automatically determine the number of draft tokens in each round; the
+    original LLM validates them in a single forward pass
+  - An augmentation technique makes linear attention compatible with speculative decoding, giving up to
+    a 2x generation speedup over prior linear attention methods
   expected_filters:
     categories:
     - cs.CL
-    since: '2024-06-04'
+    since: '2024-06-05'
   should_refuse: false
 - id: g020
-  question: In cs.LG since June 7, 2024, which paper learns divergence fields to make graph representations
-    robust to distribution shift, and what model variants does it introduce?
+  question: In cs.AI since June 7, 2024, which paper generalizes the diffusion equation so that models
+    of interdependent data, such as nodes in a network, still generalize when train and test domains differ,
+    and what model variants does it introduce?
   type: filtered
   expected_intent: search
   expected_ids:
@@ -311,7 +315,7 @@
   - Three model instantiations generalize GCN, GAT and Transformers
   expected_filters:
     categories:
-    - cs.LG
+    - cs.AI
     since: '2024-06-07'
   should_refuse: false
 - id: g021

@@ -11,13 +11,17 @@ import threading
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 from types import TracebackType
+from typing import Any
 
+from radar.kb.bm25 import idf, term_score
+from radar.kb.categories import is_valid_category
 from radar.kb.migrate import apply_migrations
+from radar.kb.snippet import make_snippet
 from radar.kb.tokenizer import tokenize
-from radar.models import KBStats, Paper, UpsertResult
+from radar.models import Hit, KBStats, Paper, UpsertResult
 
 TITLE_WEIGHT = 2
 
@@ -35,6 +39,10 @@ def _from_db(value: str) -> datetime:
 
 def _opt_from_db(value: str | None) -> datetime | None:
     return _from_db(value) if value is not None else None
+
+
+def _placeholders(n: int) -> str:
+    return ",".join("?" * n)
 
 
 def _doc_tokens(paper: Paper) -> list[str]:
@@ -205,6 +213,76 @@ class KnowledgeBase:
         with self._lock:
             rows = self._conn.execute("SELECT * FROM papers ORDER BY id").fetchall()
         return (self._row_to_paper(row) for row in rows)
+
+    # -- search ------------------------------------------------------------------------
+
+    def search(
+        self,
+        query: str,
+        k: int = 5,
+        *,
+        categories: list[str] | None = None,
+        since: date | None = None,
+    ) -> list[Hit]:
+        """BM25 top-k. ``categories``: paper must have at least one (``[]`` = no filter).
+
+        ``since``: papers published on or after that UTC date.
+        """
+        if k < 1:
+            raise ValueError("k must be >= 1")
+        if categories:
+            bad = [c for c in categories if not is_valid_category(c)]
+            if bad:
+                raise ValueError(f"invalid arXiv categories: {bad}")
+        terms = sorted(set(tokenize(query)))
+        if not terms:
+            return []
+        sql = (
+            "SELECT p.doc_id, p.tf, t.df, s.length "
+            "FROM postings p "
+            "JOIN terms t ON t.term = p.term "
+            "JOIN doc_stats s ON s.doc_id = p.doc_id "
+            "JOIN papers d ON d.id = p.doc_id "
+            f"WHERE p.term IN ({_placeholders(len(terms))})"
+        )
+        params: list[Any] = list(terms)
+        if since is not None:
+            sql += " AND d.published >= ?"
+            params.append(_to_db(datetime.combine(since, time.min, tzinfo=UTC)))
+        if categories:
+            sql += (
+                " AND EXISTS (SELECT 1 FROM json_each(d.categories) c "
+                f"WHERE c.value IN ({_placeholders(len(categories))}))"
+            )
+            params.extend(categories)
+
+        with self._lock:
+            n_docs, avg_len = self._meta_counts()
+            rows = self._conn.execute(sql, params).fetchall()
+            scores: dict[str, float] = {}
+            for row in rows:
+                contribution = term_score(row["tf"], row["length"], avg_len, idf(n_docs, row["df"]))
+                scores[row["doc_id"]] = scores.get(row["doc_id"], 0.0) + contribution
+            ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))[:k]
+            if not ranked:
+                return []
+            ids = [doc_id for doc_id, _ in ranked]
+            detail_rows = self._conn.execute(
+                "SELECT id, title, abstract, published FROM papers "
+                f"WHERE id IN ({_placeholders(len(ids))})",
+                ids,
+            ).fetchall()
+        details = {row["id"]: row for row in detail_rows}
+        return [
+            Hit(
+                id=doc_id,
+                title=details[doc_id]["title"],
+                snippet=make_snippet(details[doc_id]["abstract"], terms),
+                score=score,
+                published=_from_db(details[doc_id]["published"]),
+            )
+            for doc_id, score in ranked
+        ]
 
     # -- stats ---------------------------------------------------------------------------
 

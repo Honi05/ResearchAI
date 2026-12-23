@@ -103,13 +103,13 @@ flowchart LR
     corpus[/"eval/corpus.jsonl"/] -->|"radar kb load"| kb
     ingest -->|"upsert_papers"| kb[("KnowledgeBase<br/>SQLite WAL + own BM25")]
     kb --- mcp["radar MCP server<br/>FastMCP: stdio / streamable HTTP"]
-    graph["LangGraph StateGraph"] <-->|"MCP tools via langchain-mcp-adapters"| mcp
+    lg["LangGraph StateGraph"] <-->|"MCP tools via langchain-mcp-adapters"| mcp
     cc["Claude Code / Claude Desktop"] <-->|"MCP"| mcp
-    cli["Typer CLI"] --> graph
-    web["FastAPI + HTMX web UI (SSE)"] --> graph
-    graph <--> llm["LLM factory<br/>claude-code, ollama, anthropic, openai"]
-    graph -->|"RunRecorder"| runs[("runs + node_timings")]
-    graph -.->|"optional"| langsmith["LangSmith"]
+    cli["Typer CLI"] --> lg
+    web["FastAPI + HTMX web UI (SSE)"] --> lg
+    lg <--> llm["LLM factory<br/>claude-code, ollama, anthropic, openai"]
+    lg -->|"RunRecorder"| runs[("runs + node_timings")]
+    lg -.->|"optional"| langsmith["LangSmith"]
 ```
 
 **The rule that shapes the design:** the graph and the API never call the knowledge base for
@@ -169,9 +169,10 @@ graph TD;
 - `plan_query` turns the question (plus conversation context) into a BM25-friendly keyword query
   and a standalone `resolved_question`.
 - `retrieve` then `grade_docs`: one batched structured LLM call keeps only the relevant hits.
-  With fewer than 2 relevant hits, `rewrite` reformulates the query and retries, at most
-  `RADAR_MAX_ATTEMPTS` times. After that, `generate` answers with an explicit
-  insufficient-evidence instruction.
+  With fewer than 2 relevant hits, `rewrite` reformulates the query and retrieves again, up to
+  `RADAR_MAX_ATTEMPTS` retrieval attempts in total (default 2, so one rewrite). After that,
+  `generate` answers with an insufficient-evidence note, or a fixed no-evidence answer if nothing
+  was relevant.
 - `check_citations` is deterministic. It drops and flags any citation that was not retrieved.
 - `record_run` persists the answer, citations, per-node timings, LLM/tool milliseconds and tokens.
 
@@ -237,9 +238,9 @@ Other environment variables:
 Code CLI in headless mode, so usage counts against your own Claude subscription. It exists for the
 developer's own local experimentation. Do not use it to serve other people or inside a deployed
 service, and check Anthropic's current terms for your plan before relying on it. Every LLM call
-starts a CLI process, so latency includes process start-up overhead on top of model time. Measured
-on this machine, a call takes roughly 1-7 s and a full question 30-60 s. Compare against an API
-backend before drawing latency conclusions. The CLI has no native tool calling, so structured
+starts a CLI process, so latency includes process start-up overhead on top of model time. In informal
+local runs a call took a few seconds and a full question tens of seconds; see the eval results for
+measured latency. Compare against an API backend before drawing latency conclusions. The CLI has no native tool calling, so structured
 outputs use a JSON-instruction plus Pydantic-parse fallback with one repair retry, and the ReAct
 baseline needs a tool-calling backend.
 
@@ -287,8 +288,9 @@ baseline needs a tool-calling backend.
 - **Offline seeding.** `radar kb load eval/corpus.jsonl` makes the demo, larger test fixtures and
   the Docker stack independent of arXiv availability and its rate limits.
 - **Windows notes.** Developed on Windows. The `claude-code` adapter resolves `claude.cmd` through
-  `PATHEXT`, kills the whole process tree on timeout (`taskkill /T`), runs the subprocess in a
-  worker thread because the selector event loop has no subprocess support, and guards against
+  `PATHEXT`, kills the whole process tree on timeout (`taskkill /T`), falls back to running the
+  subprocess in a worker thread when the event loop has no subprocess support (Windows selector
+  loop), and guards against
   `cmd.exe` mangling special characters in arguments. `radar serve` runs uvicorn without reload or
   workers to avoid the Proactor/selector event-loop problem. In Docker, use the named volume rather
   than a Windows bind mount for the shared SQLite file.

@@ -129,10 +129,11 @@ sequenceDiagram
     end
     G->>M: get_paper for each relevant hit (full abstracts)
     G->>L: generate (answer, citations)
-    L-->>G: answer (tokens streamed to C)
+    L-->>G: answer (JSON, not streamed)
     G->>G: check_citations (drop and flag ids not retrieved)
     G->>Rec: record(RunRecord + node_timings)
     Rec->>K: record_run
+    G-->>C: token event (checked answer, from record_run)
     G-->>R: final state
     R-->>C: GraphEvent final (run)
     C-->>U: answer, citation cards, per-node timings
@@ -166,7 +167,9 @@ Notes and invariants:
   (`ToolTimingInterceptor`) feeding the same `ToolTimer`, and nodes are reported as `agent` and
   `tools`.
 - For `claude-code`, `llm_ms` includes CLI process start-up on every call.
-- Internal LLM calls are tagged `nostream`, so only the final answer is streamed token by token.
+- Every LLM call, including `generate`, is tagged `nostream`. The answer reaches the client once, as
+  a `token` event carrying the citation-checked answer message that `record_run` writes, so flagged
+  ids are never shown. Progress before that is streamed as per-node `node` events.
 - With `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` set, the same runs are also traced to
   LangSmith, tagged with variant and model and with `thread_id` and `run_id` in the metadata (the
   radar run id becomes the root trace id when it is a UUID). The local SQLite records are always

@@ -21,7 +21,7 @@ from radar.kb.categories import is_valid_category
 from radar.kb.migrate import apply_migrations
 from radar.kb.snippet import make_snippet
 from radar.kb.tokenizer import tokenize
-from radar.models import Hit, KBStats, Paper, UpsertResult
+from radar.models import EvalResult, Hit, KBStats, NodeTiming, Paper, RunRecord, UpsertResult
 
 TITLE_WEIGHT = 2
 
@@ -301,3 +301,114 @@ class KnowledgeBase:
             latest_published=_opt_from_db(span[1]),
             last_ingest=_opt_from_db(span[2]),
         )
+
+    # -- run records -----------------------------------------------------------------------
+
+    def record_run(self, run: RunRecord) -> None:
+        """Insert or replace a run and its node timings."""
+        with self._transaction() as conn:
+            conn.execute("DELETE FROM node_timings WHERE run_id = ?", (run.run_id,))
+            conn.execute("DELETE FROM runs WHERE run_id = ?", (run.run_id,))
+            conn.execute(
+                """
+                INSERT INTO runs (run_id, thread_id, variant, question, answer, retrieved_ids,
+                                  citations, flagged_citations, intent, model, created_at,
+                                  total_ms, llm_ms, tool_ms, tokens_in, tokens_out, error)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run.run_id,
+                    run.thread_id,
+                    run.variant,
+                    run.question,
+                    run.answer,
+                    json.dumps(run.retrieved_ids),
+                    json.dumps(run.citations),
+                    json.dumps(run.flagged_citations),
+                    run.intent,
+                    run.model,
+                    _to_db(run.created_at),
+                    run.total_ms,
+                    run.llm_ms,
+                    run.tool_ms,
+                    run.tokens_in,
+                    run.tokens_out,
+                    run.error,
+                ),
+            )
+            conn.executemany(
+                "INSERT INTO node_timings (run_id, node, started_at, duration_ms) "
+                "VALUES (?, ?, ?, ?)",
+                [
+                    (run.run_id, t.node, _to_db(t.started_at), t.duration_ms)
+                    for t in run.node_timings
+                ],
+            )
+
+    def _runs_from_rows(self, rows: list[sqlite3.Row]) -> list[RunRecord]:
+        if not rows:
+            return []
+        ids = [row["run_id"] for row in rows]
+        timing_rows = self._conn.execute(
+            "SELECT run_id, node, started_at, duration_ms FROM node_timings "
+            "WHERE run_id IN (SELECT value FROM json_each(?)) ORDER BY started_at, rowid",
+            (json.dumps(ids),),
+        ).fetchall()
+        timings: dict[str, list[NodeTiming]] = {run_id: [] for run_id in ids}
+        for t in timing_rows:
+            timings[t["run_id"]].append(
+                NodeTiming(
+                    node=t["node"],
+                    started_at=_from_db(t["started_at"]),
+                    duration_ms=t["duration_ms"],
+                )
+            )
+        return [
+            RunRecord(
+                run_id=row["run_id"],
+                thread_id=row["thread_id"],
+                variant=row["variant"],
+                question=row["question"],
+                answer=row["answer"],
+                retrieved_ids=json.loads(row["retrieved_ids"]),
+                citations=json.loads(row["citations"]),
+                flagged_citations=json.loads(row["flagged_citations"]),
+                intent=row["intent"],
+                model=row["model"],
+                created_at=_from_db(row["created_at"]),
+                total_ms=row["total_ms"],
+                llm_ms=row["llm_ms"],
+                tool_ms=row["tool_ms"],
+                tokens_in=row["tokens_in"],
+                tokens_out=row["tokens_out"],
+                error=row["error"],
+                node_timings=timings[row["run_id"]],
+            )
+            for row in rows
+        ]
+
+    def list_runs(self, limit: int = 50) -> list[RunRecord]:
+        """Most recent runs first, with node timings populated."""
+        if limit < 1:
+            return []
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM runs ORDER BY created_at DESC, run_id DESC LIMIT ?", (limit,)
+            ).fetchall()
+            return self._runs_from_rows(rows)
+
+    def get_run(self, run_id: str) -> RunRecord | None:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchall()
+            runs = self._runs_from_rows(rows)
+        return runs[0] if runs else None
+
+    def record_eval_results(self, results: list[EvalResult]) -> None:
+        if not results:
+            return
+        with self._transaction() as conn:
+            conn.executemany(
+                "INSERT INTO eval_results (eval_id, run_id, question_id, metric, score) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [(r.eval_id, r.run_id, r.question_id, r.metric, r.score) for r in results],
+            )

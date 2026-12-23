@@ -1,0 +1,229 @@
+"""SQLite-backed knowledge base with an own inverted index and BM25 ranking.
+
+This is the only module (with ``migrate.py``) that executes SQL against the radar database.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from types import TracebackType
+
+from radar.kb.migrate import apply_migrations
+from radar.kb.tokenizer import tokenize
+from radar.models import KBStats, Paper, UpsertResult
+
+TITLE_WEIGHT = 2
+
+
+def _to_db(dt: datetime) -> str:
+    """Normalize to UTC ISO-8601 (naive datetimes are assumed to already be UTC)."""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC).isoformat()
+
+
+def _from_db(value: str) -> datetime:
+    return datetime.fromisoformat(value)
+
+
+def _opt_from_db(value: str | None) -> datetime | None:
+    return _from_db(value) if value is not None else None
+
+
+def _doc_tokens(paper: Paper) -> list[str]:
+    return tokenize(paper.title) * TITLE_WEIGHT + tokenize(paper.abstract)
+
+
+class KnowledgeBase:
+    """Papers + inverted index + run/eval records in one SQLite file (WAL mode)."""
+
+    def __init__(self, db_path: Path | str) -> None:
+        path = str(db_path)
+        if path != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        # isolation_level=None: autocommit; every write goes through an explicit transaction.
+        self._conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode = WAL")
+        self._conn.execute("PRAGMA foreign_keys = ON")
+        self._conn.execute("PRAGMA busy_timeout = 5000")
+        with self._lock:
+            apply_migrations(self._conn)
+
+    # -- lifecycle ---------------------------------------------------------------
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    def __enter__(self) -> KnowledgeBase:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    @contextmanager
+    def _transaction(self) -> Iterator[sqlite3.Connection]:
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield self._conn
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+            self._conn.execute("COMMIT")
+
+    # -- papers + index ------------------------------------------------------------
+
+    def upsert_papers(self, papers: list[Paper]) -> UpsertResult:
+        """Insert or replace papers and (re)index them in one transaction.
+
+        Duplicate ids inside one batch: the last occurrence wins and is counted once.
+        """
+        latest: dict[str, Paper] = {}
+        for paper in papers:
+            latest[paper.id] = paper
+        if not latest:
+            return UpsertResult()
+        now = _to_db(datetime.now(UTC))
+        inserted = updated = 0
+        with self._transaction() as conn:
+            for paper in latest.values():
+                exists = conn.execute("SELECT 1 FROM papers WHERE id = ?", (paper.id,)).fetchone()
+                if exists is not None:
+                    self._unindex(conn, paper.id)
+                    updated += 1
+                else:
+                    inserted += 1
+                conn.execute(
+                    """
+                    INSERT INTO papers (id, title, abstract, authors, categories, published,
+                                        updated, pdf_url, ingested_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        title = excluded.title, abstract = excluded.abstract,
+                        authors = excluded.authors, categories = excluded.categories,
+                        published = excluded.published, updated = excluded.updated,
+                        pdf_url = excluded.pdf_url, ingested_at = excluded.ingested_at
+                    """,
+                    (
+                        paper.id,
+                        paper.title,
+                        paper.abstract,
+                        json.dumps(paper.authors),
+                        json.dumps(paper.categories),
+                        _to_db(paper.published),
+                        _to_db(paper.updated),
+                        paper.pdf_url,
+                        _to_db(paper.ingested_at) if paper.ingested_at is not None else now,
+                    ),
+                )
+                self._index(conn, paper)
+            self._refresh_meta(conn)
+        return UpsertResult(inserted=inserted, updated=updated)
+
+    @staticmethod
+    def _unindex(conn: sqlite3.Connection, doc_id: str) -> None:
+        old_terms = [
+            (row[0],)
+            for row in conn.execute("SELECT term FROM postings WHERE doc_id = ?", (doc_id,))
+        ]
+        conn.executemany("UPDATE terms SET df = df - 1 WHERE term = ?", old_terms)
+        conn.executemany("DELETE FROM terms WHERE term = ? AND df <= 0", old_terms)
+        conn.execute("DELETE FROM postings WHERE doc_id = ?", (doc_id,))
+        conn.execute("DELETE FROM doc_stats WHERE doc_id = ?", (doc_id,))
+
+    @staticmethod
+    def _index(conn: sqlite3.Connection, paper: Paper) -> None:
+        tokens = _doc_tokens(paper)
+        counts = Counter(tokens)
+        conn.executemany(
+            "INSERT INTO postings (term, doc_id, tf) VALUES (?, ?, ?)",
+            [(term, paper.id, tf) for term, tf in counts.items()],
+        )
+        conn.executemany(
+            "INSERT INTO terms (term, df) VALUES (?, 1) "
+            "ON CONFLICT(term) DO UPDATE SET df = df + 1",
+            [(term,) for term in counts],
+        )
+        conn.execute(
+            "INSERT INTO doc_stats (doc_id, length) VALUES (?, ?)", (paper.id, len(tokens))
+        )
+
+    @staticmethod
+    def _refresh_meta(conn: sqlite3.Connection) -> None:
+        doc_count, avg_len = conn.execute(
+            "SELECT COUNT(*), COALESCE(AVG(length), 0.0) FROM doc_stats"
+        ).fetchone()
+        conn.executemany(
+            "INSERT INTO kb_meta (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [("doc_count", str(doc_count)), ("avg_doc_len", repr(float(avg_len)))],
+        )
+
+    def _meta_counts(self) -> tuple[int, float]:
+        rows = self._conn.execute(
+            "SELECT key, value FROM kb_meta WHERE key IN ('doc_count', 'avg_doc_len')"
+        ).fetchall()
+        meta = {row["key"]: row["value"] for row in rows}
+        return int(meta.get("doc_count", "0")), float(meta.get("avg_doc_len", "0"))
+
+    @staticmethod
+    def _row_to_paper(row: sqlite3.Row) -> Paper:
+        return Paper(
+            id=row["id"],
+            title=row["title"],
+            abstract=row["abstract"],
+            authors=json.loads(row["authors"]),
+            categories=json.loads(row["categories"]),
+            published=_from_db(row["published"]),
+            updated=_from_db(row["updated"]),
+            pdf_url=row["pdf_url"],
+            ingested_at=_from_db(row["ingested_at"]),
+        )
+
+    def get(self, paper_id: str) -> Paper | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM papers WHERE id = ?", (paper_id,)).fetchone()
+        return self._row_to_paper(row) if row is not None else None
+
+    def all_papers(self) -> Iterator[Paper]:
+        """All papers ordered by id (rows are read eagerly, then converted lazily)."""
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM papers ORDER BY id").fetchall()
+        return (self._row_to_paper(row) for row in rows)
+
+    # -- stats ---------------------------------------------------------------------------
+
+    def stats(self) -> KBStats:
+        with self._lock:
+            doc_count, avg_len = self._meta_counts()
+            cat_rows = self._conn.execute(
+                "SELECT c.value AS category, COUNT(*) AS n "
+                "FROM papers, json_each(papers.categories) c "
+                "GROUP BY c.value ORDER BY c.value"
+            ).fetchall()
+            span = self._conn.execute(
+                "SELECT MIN(published), MAX(published), MAX(ingested_at) FROM papers"
+            ).fetchone()
+        return KBStats(
+            doc_count=doc_count,
+            avg_doc_len=avg_len,
+            categories={row["category"]: row["n"] for row in cat_rows},
+            earliest_published=_opt_from_db(span[0]),
+            latest_published=_opt_from_db(span[1]),
+            last_ingest=_opt_from_db(span[2]),
+        )

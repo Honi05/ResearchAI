@@ -79,4 +79,8 @@ async def test_streamable_http_subprocess(mcp_kb: KnowledgeBase, mcp_db_path: Pa
         assert len(lc_tools) == 3
     finally:
         proc.terminate()
-        proc.wait(timeout=10)
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()

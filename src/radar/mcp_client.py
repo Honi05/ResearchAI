@@ -21,7 +21,7 @@ from langchain_mcp_adapters.sessions import Connection
 from langchain_mcp_adapters.tools import load_mcp_tools
 from mcp import ClientSession
 from mcp.shared.exceptions import McpError
-from mcp.types import CallToolResult, TextContent
+from mcp.types import CONNECTION_CLOSED, CallToolResult, TextContent
 from pydantic import TypeAdapter, ValidationError
 
 from radar.config import Settings
@@ -92,6 +92,8 @@ class McpRadarTools:
             try:
                 result = await self._session.call_tool(name, arguments)
             except McpError as exc:
+                if exc.error.code == CONNECTION_CLOSED:
+                    raise  # a dead server must not look like an ordinary tool error
                 raise RadarToolError(f"{name}: {exc.error.message}", tool=name) from exc
         if result.isError:
             raise RadarToolError(_error_text(result), tool=name)

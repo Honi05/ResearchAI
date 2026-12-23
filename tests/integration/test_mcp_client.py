@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from mcp.shared.exceptions import McpError
-from mcp.types import CallToolResult, ErrorData, TextContent
+from mcp.types import CONNECTION_CLOSED, CallToolResult, ErrorData, TextContent
 
 from radar.config import Settings
 from radar.kb.store import KnowledgeBase
@@ -156,6 +156,16 @@ async def test_protocol_error_becomes_radar_tool_error() -> None:
     with pytest.raises(RadarToolError, match="kb_stats: session closed"):
         await tools.kb_stats()
     assert tools.tool_calls == 1
+
+
+async def test_connection_closed_propagates_unwrapped() -> None:
+    error = McpError(ErrorData(code=CONNECTION_CLOSED, message="Connection closed"))
+    tools = McpRadarTools(FakeSession([error]))  # type: ignore[arg-type]
+    with pytest.raises(McpError) as excinfo:
+        await tools.kb_stats()
+    assert not isinstance(excinfo.value, RadarToolError)
+    assert tools.tool_calls == 1
+    assert tools.tool_ms > 0.0
 
 
 def test_mcp_connection_stdio(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

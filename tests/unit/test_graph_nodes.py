@@ -4,7 +4,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from radar.config import Settings
 from radar.graph.build import build_graph
-from radar.graph.nodes import make_route_after_grade, sanitize_route
+from radar.graph.nodes import make_route_after_grade, ordinal_index, sanitize_route
 from radar.graph.prompts import history_text
 from radar.graph.recorder import MemoryRunRecorder
 from radar.graph.schemas import RouteDecision
@@ -89,3 +89,32 @@ def test_build_graph_has_spec_nodes_and_edges() -> None:
         ("check_citations", "record_run"),
         ("refuse", "record_run"),
     } <= edges
+
+
+def test_ordinal_index() -> None:
+    assert ordinal_index("what about the second paper?", 3) == 1
+    assert ordinal_index("And the 3rd one?", 3) == 2
+    assert ordinal_index("the last paper", 3) == 2
+    assert ordinal_index("the fifth paper", 2) is None
+    assert ordinal_index("that paper", 2) is None
+
+
+def test_sanitize_route_lookup_falls_back_to_previous_citations() -> None:
+    prior = ["2401.00001", "2401.00002"]
+    lookup = RouteDecision(intent="lookup")
+    assert sanitize_route(lookup, "What about the second paper?", prior)[1].paper_id == prior[1]
+    assert sanitize_route(lookup, "tell me more about that paper", prior)[1].paper_id == prior[0]
+    intent, filters = sanitize_route(lookup, "and the fourth paper?", prior)
+    assert (intent, filters.paper_id) == ("search", None)  # out-of-range ordinal: no guess
+    explicit = RouteDecision(intent="lookup", paper_id="2402.00009")
+    assert sanitize_route(explicit, "the second paper", prior)[1].paper_id == "2402.00009"
+
+
+def test_history_text_keeps_cited_list_untruncated() -> None:
+    cited = [{"id": f"2401.0000{i}", "title": f"Title {i}"} for i in range(1, 4)]
+    messages = [HumanMessage("q"), AIMessage("y" * 5000, additional_kwargs={"citations": cited})]
+    lines = history_text(messages).splitlines()
+    assert lines[-1] == (
+        "Cited: 1. [2401.00001] Title 1; 2. [2401.00002] Title 2; 3. [2401.00003] Title 3"
+    )
+    assert lines[1].endswith("...")

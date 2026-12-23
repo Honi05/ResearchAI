@@ -30,6 +30,7 @@ def merge_counts(a: dict[str, int] | None, b: dict[str, int] | None) -> dict[str
 class RadarState(TypedDict, total=False):
     run_id: str
     question: str
+    resolved_question: str  # standalone form of the question (plan_query); "" = not resolved
     intent: Intent
     filters: Filters
     query: str
@@ -52,6 +53,7 @@ def initial_state(question: str, run_id: str) -> dict[str, Any]:
     return {
         "run_id": run_id,
         "question": question,
+        "resolved_question": "",
         "intent": "search",
         "filters": Filters(),
         "query": "",

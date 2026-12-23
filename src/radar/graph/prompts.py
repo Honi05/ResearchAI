@@ -29,13 +29,19 @@ Extract filters only when the user explicitly asks for them:
 - since: an ISO date (YYYY-MM-DD) for recency limits ("since March 2024", "last 7 days" \
 relative to today).
 - paper_id: the arXiv id for "lookup", without a version suffix.
-Use the conversation history to resolve follow-up questions."""
+Use the conversation history to resolve follow-up questions. Earlier assistant turns list \
+the papers they cited as "Cited: 1. [id] title; 2. [id] title". A follow-up that refers to \
+one of those papers ("the second paper", "that paper", "the first one", "its authors") is \
+a "lookup": set paper_id to the matching id from the most recent Cited list."""
 
 PLAN_SYSTEM = """You turn research questions into keyword queries for a BM25 search \
 engine over arXiv titles and abstracts.
 Rules: 3-12 keywords; expand acronyms and keep the acronym too (e.g. "RAG" -> \
 "RAG retrieval augmented generation"); add 1-3 close synonyms; drop filler words, \
-dates and category names; resolve pronouns using the conversation history."""
+dates and category names; resolve pronouns using the conversation history.
+Also return "resolved_question": the latest question rewritten as a standalone question, \
+with pronouns and references to earlier turns ("it", "its", "that method") replaced by \
+what they refer to. If the question is already standalone, repeat it unchanged."""
 
 REWRITE_SYSTEM = """The previous BM25 keyword query did not find enough relevant papers. \
 Write a different keyword query for the same question: use synonyms, broader or related \
@@ -84,10 +90,34 @@ def route_system(today: date) -> str:
     return ROUTE_SYSTEM.format(today=today.isoformat())
 
 
+def cited_papers(message: AnyMessage) -> list[dict[str, str]]:
+    """``[{"id", "title"}, ...]`` stored on an assistant message by ``record_run``."""
+    raw = message.additional_kwargs.get("citations") if isinstance(message, AIMessage) else None
+    if not isinstance(raw, list):
+        return []
+    return [
+        {"id": str(item["id"]), "title": str(item.get("title") or "")}
+        for item in raw
+        if isinstance(item, dict) and item.get("id")
+    ]
+
+
+def last_cited_ids(messages: Sequence[AnyMessage]) -> list[str]:
+    """Ids cited by the most recent assistant message (``[]`` if none)."""
+    for message in reversed(messages):
+        if isinstance(message, AIMessage):
+            return [c["id"] for c in cited_papers(message)]
+    return []
+
+
 def history_text(
     messages: Sequence[AnyMessage], max_messages: int = 6, max_chars: int = 600
 ) -> str:
-    """The last ``max_messages`` conversation turns as ``User:`` / ``Assistant:`` lines."""
+    """The last ``max_messages`` conversation turns as ``User:`` / ``Assistant:`` lines.
+
+    Only the prose is truncated: an assistant turn's ``Cited:`` list is always kept whole,
+    so follow-ups such as "the second paper" can be resolved to an id.
+    """
     lines: list[str] = []
     for message in list(messages)[-max_messages:]:
         if isinstance(message, HumanMessage):
@@ -100,6 +130,10 @@ def history_text(
         if len(text) > max_chars:
             text = text[:max_chars] + "..."
         lines.append(f"{role}: {text}")
+        cited = cited_papers(message)
+        if cited:
+            listing = "; ".join(f"{i}. [{c['id']}] {c['title']}" for i, c in enumerate(cited, 1))
+            lines.append(f"Cited: {listing}")
     return "\n".join(lines)
 
 

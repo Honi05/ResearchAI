@@ -352,3 +352,78 @@ async def test_tool_ms_is_per_run_not_cumulative() -> None:
     assert first.tool_ms > 0
     assert second.tool_ms == first.tool_ms
     assert tools.tool_ms == first.tool_ms * 2
+
+
+def plan(q: str, resolved: str) -> str:
+    return json.dumps({"query": q, "resolved_question": resolved})
+
+
+async def test_follow_up_ordinal_reference_looks_up_cited_paper() -> None:
+    tools = search_tools([A, B, C])
+    runtime, model, _ = make_runtime(
+        [
+            route("search"),
+            query("state space models"),
+            grade(A, B),
+            answer(f"Two SSM papers: [{A}] and [{B}].", A, B),
+            route("lookup"),  # the model failed to fill paper_id: fallback uses the ordinal
+            answer(f"The second paper is about ... [{B}].", B),
+        ],
+        tools,
+    )
+    await runtime.ask("Which papers cover state space models?", thread_id="ord")
+    second = await runtime.ask("What about the second paper?", thread_id="ord")
+
+    route_prompt_2 = model.prompt_texts()[4]
+    assert f"Cited: 1. [{A}] Paper {A}; 2. [{B}] Paper {B}" in route_prompt_2
+    assert second.intent == "lookup"
+    assert nodes_of(second) == ["route", "fetch_paper", "generate", "check_citations"]
+    assert tools.get_calls[-1] == B
+    assert second.citations == [B]
+
+
+async def test_cited_list_survives_long_answers_in_history() -> None:
+    tools = search_tools([A, B])
+    runtime, model, _ = make_runtime(
+        [
+            route("search"),
+            query("q"),
+            grade(A, B),
+            answer("x" * 2000 + f" [{A}] [{B}]", A, B),
+            route("out_of_scope"),
+        ],
+        tools,
+    )
+    await runtime.ask("first", thread_id="long")
+    await runtime.ask("second", thread_id="long")
+    assert f"Cited: 1. [{A}] Paper {A}; 2. [{B}] Paper {B}" in model.prompt_texts()[-1]
+
+
+async def test_follow_up_grade_rewrite_and_generate_use_resolved_question() -> None:
+    tools = search_tools([A, B], [A], [A, B])
+    resolved = "What are the limitations of the Mamba architecture?"
+    runtime, model, _ = make_runtime(
+        [
+            route("search"),
+            query("mamba"),
+            grade(A, B),
+            answer(f"Mamba is an SSM [{A}].", A),
+            route("search"),
+            plan("mamba limitations", resolved),
+            grade(A),
+            query("mamba weaknesses"),
+            grade(A, B),
+            answer(f"Limits ... [{B}]", B),
+        ],
+        tools,
+    )
+    await runtime.ask("What is Mamba?", thread_id="res")
+    second = await runtime.ask("What are its limitations?", thread_id="res")
+
+    prompts_2 = model.prompt_texts()[4:]
+    grade_prompt, rewrite_prompt, generate_prompt = prompts_2[2], prompts_2[3], prompts_2[5]
+    assert f"Question: {resolved}" in grade_prompt
+    assert "its limitations" not in grade_prompt
+    assert f"Question: {resolved}" in rewrite_prompt
+    assert f"Latest question: {resolved}" in generate_prompt
+    assert second.question == "What are its limitations?"  # the record keeps the raw question

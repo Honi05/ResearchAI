@@ -24,6 +24,15 @@ class PlannedQuery(BaseModel):
     query: str = Field(min_length=1, description="BM25 keyword query")
 
 
+class QueryPlan(PlannedQuery):
+    """``plan_query`` output: the keyword query plus the question made standalone."""
+
+    resolved_question: str | None = Field(
+        default=None,
+        description="The latest question rewritten as a standalone question",
+    )
+
+
 class GradeResult(BaseModel):
     relevant_ids: list[str] = Field(description="ids of the candidate papers that are relevant")
 

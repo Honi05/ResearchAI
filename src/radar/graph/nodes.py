@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any, Literal
@@ -25,7 +26,13 @@ from radar.config import Settings
 from radar.graph import prompts
 from radar.graph.citations import check_citations, find_arxiv_ids, normalize_id
 from radar.graph.recorder import RunRecorder
-from radar.graph.schemas import GeneratedAnswer, GradeResult, PlannedQuery, RouteDecision
+from radar.graph.schemas import (
+    GeneratedAnswer,
+    GradeResult,
+    PlannedQuery,
+    QueryPlan,
+    RouteDecision,
+)
 from radar.graph.state import RadarState
 from radar.kb.categories import is_valid_category
 from radar.llm.structured import StructuredOutputError, astructured
@@ -62,14 +69,55 @@ def llm_config(config: RunnableConfig) -> RunnableConfig:
     return merge_configs(config, {"tags": [TAG_NOSTREAM]})
 
 
-def sanitize_route(decision: RouteDecision, question: str) -> tuple[Intent, Filters]:
-    """Drop invalid categories, normalise the paper id, demote id-less lookups to search."""
+_ORDINAL_WORDS = {
+    "first": 1,
+    "second": 2,
+    "third": 3,
+    "fourth": 4,
+    "fifth": 5,
+    "sixth": 6,
+    "seventh": 7,
+    "eighth": 8,
+    "ninth": 9,
+    "tenth": 10,
+    "last": -1,
+}
+_ORDINAL_RE = re.compile(
+    r"\b(" + "|".join(_ORDINAL_WORDS) + r"|\d{1,2}(?:st|nd|rd|th))\b", re.IGNORECASE
+)
+
+
+def ordinal_index(text: str, count: int) -> int | None:
+    """0-based index of the first ordinal in ``text`` ("the second paper" -> 1) among
+    ``count`` items; ``None`` if ``text`` has no ordinal or it is out of range."""
+    match = _ORDINAL_RE.search(text)
+    if match is None:
+        return None
+    word = match.group(1).lower()
+    number = _ORDINAL_WORDS.get(word)
+    if number is None:
+        number = int(word[:-2])
+    index = count - 1 if number == -1 else number - 1
+    return index if 0 <= index < count else None
+
+
+def sanitize_route(
+    decision: RouteDecision, question: str, prior_citations: Sequence[str] = ()
+) -> tuple[Intent, Filters]:
+    """Drop invalid categories, normalise the paper id, demote id-less lookups to search.
+
+    A lookup without an id falls back to an id in the question, then to the previous turn's
+    citations: the ordinal one ("the second paper"), else the first."""
     categories = [c for c in (decision.categories or []) if is_valid_category(c)] or None
     paper_id = normalize_id(decision.paper_id) if decision.paper_id else None
     intent: Intent = decision.intent
     if intent == "lookup" and not paper_id:
         ids = find_arxiv_ids(question)
         paper_id = ids[0] if ids else None
+    if intent == "lookup" and not paper_id and prior_citations:
+        has_ordinal = _ORDINAL_RE.search(question) is not None
+        index = ordinal_index(question, len(prior_citations)) if has_ordinal else 0
+        paper_id = normalize_id(prior_citations[index]) if index is not None else None
     if intent == "lookup" and not paper_id:
         intent = "search"
     return intent, Filters(categories=categories, since=decision.since, paper_id=paper_id)
@@ -116,6 +164,10 @@ def make_nodes(deps: GraphDeps) -> dict[str, NodeFn]:
     def prior_messages(state: RadarState) -> list[AnyMessage]:
         return list(state.get("messages", []))
 
+    def standalone(state: RadarState) -> str:
+        """The question as made standalone by ``plan_query``, else the raw question."""
+        return state.get("resolved_question") or state["question"]
+
     @timed("route")
     async def route(state: RadarState, config: RunnableConfig) -> dict[str, Any]:
         question = state["question"]
@@ -130,7 +182,8 @@ def make_nodes(deps: GraphDeps) -> dict[str, NodeFn]:
         except StructuredOutputError as exc:
             metrics_from_config(config).add_error("route", exc)
             return {"intent": "search", "filters": Filters()}
-        intent, filters = sanitize_route(decision, question)
+        prior = prompts.last_cited_ids(prior_messages(state))
+        intent, filters = sanitize_route(decision, question, prior)
         return {"intent": intent, "filters": filters}
 
     @timed("plan_query")
@@ -141,14 +194,13 @@ def make_nodes(deps: GraphDeps) -> dict[str, NodeFn]:
             HumanMessage(prompts.with_history(question, prior_messages(state))),
         ]
         try:
-            planned = await astructured(
-                deps.model, PlannedQuery, messages, config=llm_config(config)
-            )
+            planned = await astructured(deps.model, QueryPlan, messages, config=llm_config(config))
             query = planned.query.strip() or question
+            resolved = (planned.resolved_question or "").strip()
         except StructuredOutputError as exc:
             metrics_from_config(config).add_error("plan_query", exc)
-            query = question
-        return {"query": query, "attempts": 0}
+            query, resolved = question, ""
+        return {"query": query, "attempts": 0, "resolved_question": resolved}
 
     @timed("retrieve")
     async def retrieve(state: RadarState, config: RunnableConfig) -> dict[str, Any]:
@@ -176,7 +228,7 @@ def make_nodes(deps: GraphDeps) -> dict[str, NodeFn]:
         messages = [
             SystemMessage(prompts.GRADE_SYSTEM),
             HumanMessage(
-                f"Question: {state['question']}\n\nCandidates:\n{prompts.format_hits(hits)}"
+                f"Question: {standalone(state)}\n\nCandidates:\n{prompts.format_hits(hits)}"
             ),
         ]
         try:
@@ -190,7 +242,7 @@ def make_nodes(deps: GraphDeps) -> dict[str, NodeFn]:
 
     @timed("rewrite")
     async def rewrite(state: RadarState, config: RunnableConfig) -> dict[str, Any]:
-        question = state["question"]
+        question = standalone(state)
         old = state.get("query") or question
         titles = "\n".join(f"- {h.title}" for h in state.get("hits", [])) or "(none)"
         messages = [
@@ -246,7 +298,7 @@ def make_nodes(deps: GraphDeps) -> dict[str, NodeFn]:
 
     @timed("generate")
     async def generate(state: RadarState, config: RunnableConfig) -> dict[str, Any]:
-        question = state["question"]
+        question = standalone(state)
         intent = state.get("intent", "search")
         if intent == "stats":
             stats = state.get("stats")
@@ -330,10 +382,15 @@ def make_nodes(deps: GraphDeps) -> dict[str, NodeFn]:
             metrics.add_error("record_run", exc)
             run = run.model_copy(update={"error": "; ".join(metrics.errors)})
         metrics.record = run
+        titles = {h.id: h.title for h in state.get("hits", [])}
+        cited = [{"id": cid, "title": titles.get(cid, "")} for cid in run.citations]
         return {
             "error": run.error,
             "tokens": {"tokens_in": run.tokens_in, "tokens_out": run.tokens_out},
-            "messages": [HumanMessage(question), AIMessage(answer)],
+            "messages": [
+                HumanMessage(question),
+                AIMessage(answer, additional_kwargs={"citations": cited}),
+            ],
         }
 
     return {

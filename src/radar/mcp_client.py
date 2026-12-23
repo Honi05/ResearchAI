@@ -21,7 +21,7 @@ from langchain_mcp_adapters.sessions import Connection
 from langchain_mcp_adapters.tools import load_mcp_tools
 from mcp import ClientSession
 from mcp.shared.exceptions import McpError
-from mcp.types import CONNECTION_CLOSED, CallToolResult, TextContent
+from mcp.types import CONNECTION_CLOSED, INVALID_REQUEST, CallToolResult, TextContent
 from pydantic import TypeAdapter, ValidationError
 
 from radar.config import Settings
@@ -33,6 +33,7 @@ SERVER_KEY = "radar"
 CHILD_DEFAULT_LOG_LEVEL = "WARNING"
 _TOOL_ERROR_PREFIX_RE = re.compile(r"^Error executing tool \S+: ")
 _HITS_ADAPTER: TypeAdapter[list[Hit]] = TypeAdapter(list[Hit])
+SESSION_TERMINATED_MESSAGE = "Session terminated"
 
 
 class RadarToolError(Exception):
@@ -70,6 +71,25 @@ class RadarTools(Protocol):
     async def kb_stats(self) -> KBStats: ...
 
 
+def is_transport_dead(exc: BaseException) -> bool:
+    """True if ``exc`` means the MCP session itself is gone, not that one tool call failed.
+
+    - ``CONNECTION_CLOSED``: the stdio child exited / the stream closed.
+    - "Session terminated": over streamable HTTP the server answered 404 for our session id
+      (it restarted and forgot the session). The SDK reports this with code ``+32600``
+      (mcp/client/streamable_http.py, ``_send_session_terminated_error``) rather than
+      ``INVALID_REQUEST`` (-32600), so both signs are accepted, together with the message.
+    """
+    if not isinstance(exc, McpError):
+        return False
+    code = exc.error.code
+    if code == CONNECTION_CLOSED:
+        return True
+    return code in (INVALID_REQUEST, -INVALID_REQUEST) and (
+        exc.error.message == SESSION_TERMINATED_MESSAGE
+    )
+
+
 def _error_text(result: CallToolResult) -> str:
     texts = [block.text for block in result.content if isinstance(block, TextContent)]
     message = " ".join(texts).strip() or "tool call failed without a message"
@@ -99,8 +119,8 @@ class McpRadarTools:
             try:
                 result = await self._session.call_tool(name, arguments)
             except McpError as exc:
-                if exc.error.code == CONNECTION_CLOSED:
-                    raise  # a dead server must not look like an ordinary tool error
+                if is_transport_dead(exc):
+                    raise  # a dead server/session must not look like an ordinary tool error
                 raise RadarToolError(f"{name}: {exc.error.message}", tool=name) from exc
         if result.isError:
             raise RadarToolError(_error_text(result), tool=name)

@@ -9,11 +9,17 @@ from typing import Any
 
 import pytest
 from mcp.shared.exceptions import McpError
-from mcp.types import CONNECTION_CLOSED, CallToolResult, ErrorData, TextContent
+from mcp.types import CONNECTION_CLOSED, INVALID_REQUEST, CallToolResult, ErrorData, TextContent
 
 from radar.config import Settings
 from radar.kb.store import KnowledgeBase
-from radar.mcp_client import McpRadarTools, RadarToolError, RadarTools, mcp_connection
+from radar.mcp_client import (
+    McpRadarTools,
+    RadarToolError,
+    RadarTools,
+    is_transport_dead,
+    mcp_connection,
+)
 from radar.models import Hit, KBStats, Paper
 
 
@@ -166,6 +172,28 @@ async def test_connection_closed_propagates_unwrapped() -> None:
     assert not isinstance(excinfo.value, RadarToolError)
     assert tools.tool_calls == 1
     assert tools.tool_ms > 0.0
+
+
+@pytest.mark.parametrize("code", [32600, INVALID_REQUEST])
+async def test_session_terminated_propagates_unwrapped(code: int) -> None:
+    # streamable HTTP after a server restart: the SDK turns the 404 into this error
+    error = McpError(ErrorData(code=code, message="Session terminated"))
+    tools = McpRadarTools(FakeSession([error]))  # type: ignore[arg-type]
+    with pytest.raises(McpError) as excinfo:
+        await tools.search_papers("q")
+    assert not isinstance(excinfo.value, RadarToolError)
+    assert is_transport_dead(excinfo.value)
+
+
+def test_is_transport_dead_is_narrow() -> None:
+    def err(code: int, message: str) -> McpError:
+        return McpError(ErrorData(code=code, message=message))
+
+    assert is_transport_dead(err(CONNECTION_CLOSED, "Connection closed"))
+    assert is_transport_dead(err(32600, "Session terminated"))
+    assert not is_transport_dead(err(INVALID_REQUEST, "Invalid request parameters"))
+    assert not is_transport_dead(err(-32603, "Session terminated"))
+    assert not is_transport_dead(RadarToolError("Session terminated"))
 
 
 def test_mcp_connection_stdio(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

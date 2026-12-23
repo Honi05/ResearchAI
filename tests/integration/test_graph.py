@@ -13,7 +13,7 @@ from radar.graph import prompts
 from radar.graph.build import build_graph
 from radar.graph.recorder import MemoryRunRecorder
 from radar.graph.runtime import GraphRuntime, make_serde
-from radar.mcp_client import RadarToolError
+from radar.mcp_client import McpRadarTools, RadarToolError
 from radar.models import RunRecord
 from radar.testing.fakes import FakeRadarTools, ScriptedChatModel, make_hit, make_paper
 
@@ -347,6 +347,23 @@ async def test_connection_closed_surfaces_as_error_event() -> None:
     events = [e async for e in runtime.stream("question")]
     assert events[-1].type == "error"
     assert "Connection closed" in str(events[-1].data["message"])
+    assert not any(e.type == "final" for e in events)
+
+
+class TerminatedSession:
+    """An mcp ClientSession whose server restarted and forgot it."""
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        # streamable HTTP turns the server's 404 into this (code +32600, sic, from the SDK)
+        raise McpError(ErrorData(code=32600, message="Session terminated"))
+
+
+async def test_terminated_session_is_an_error_not_no_evidence() -> None:
+    tools = McpRadarTools(TerminatedSession())  # type: ignore[arg-type]
+    runtime, _, _ = make_runtime([route("search"), query("q")], tools)  # type: ignore[arg-type]
+    events = [e async for e in runtime.stream("question")]
+    assert events[-1].type == "error"
+    assert "Session terminated" in str(events[-1].data["message"])
     assert not any(e.type == "final" for e in events)
 
 

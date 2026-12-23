@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from radar.api.ingest import arxiv_ingest
+from radar.api.reconnect import ReconnectingTools
 from radar.api.routes_ask import router as ask_router
 from radar.api.routes_data import router as data_router
 from radar.api.routes_ingest import router as ingest_router
@@ -33,6 +34,9 @@ def create_app(
 ) -> FastAPI:
     """Build the app. One MCP session and one Runtime live for the app's lifetime.
 
+    The Runtime and the routes share a :class:`ReconnectingTools` proxy, which reopens the
+    MCP session once if it dies (e.g. the HTTP MCP server restarted) and retries the call.
+
     Tests inject fakes via the keyword arguments and drive the lifespan with
     `async with app.router.lifespan_context(app): ...` (ASGITransport does not run it).
     """
@@ -41,12 +45,11 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         kb = KnowledgeBase(cfg.db_path)
+        tools = ReconnectingTools(cfg, tools_factory)
         try:
             # RadarConnectionError from the MCP session propagates: the app fails to start.
-            async with (
-                tools_factory(cfg) as (tools, _lc_tools),
-                runtime_factory(cfg, tools=tools) as runtime,
-            ):
+            await tools.start()
+            async with runtime_factory(cfg, tools=tools) as runtime:
                 app.state.radar = RadarAppState(
                     settings=cfg, kb=kb, tools=tools, runtime=runtime, ingest_fn=ingest_fn
                 )
@@ -56,6 +59,7 @@ def create_app(
             logger.exception("Research Radar failed to start; is the MCP server runnable?")
             raise
         finally:
+            await tools.aclose()
             kb.close()
 
     app = FastAPI(title="Research Radar", version="0.1.0", lifespan=lifespan)

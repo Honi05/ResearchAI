@@ -16,6 +16,7 @@ import pytest
 from fastapi import FastAPI
 
 from radar.api.app import create_app
+from radar.api.reconnect import ReconnectingTools
 from radar.api.schemas import IngestRequest
 from radar.config import Settings
 from radar.graph.events import GraphEvent
@@ -186,7 +187,9 @@ def app(
 ) -> FastAPI:
     @asynccontextmanager
     async def runtime_factory(_settings: Settings, **kwargs: Any) -> AsyncIterator[FakeRuntime]:
-        assert kwargs["tools"] is fake_tools  # the app shares its MCP session with the runtime
+        # the app shares its (reconnecting) MCP session with the runtime
+        assert isinstance(kwargs["tools"], ReconnectingTools)
+        assert kwargs["tools"].current is fake_tools
         yield fake_runtime
         fake_runtime.closed = True
 

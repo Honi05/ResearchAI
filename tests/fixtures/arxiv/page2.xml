@@ -1,0 +1,40 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/dE1TxKvrbG5HWZCwI4/YArGXE3k</id>
+  <title>arXiv Query: search_query=cat:cs.CL&amp;id_list=&amp;start=3&amp;max_results=3</title>
+  <updated>2026-12-23T17:53:59Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=cat:cs.CL&amp;start=3&amp;max_results=3&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>3</opensearch:itemsPerPage>
+  <opensearch:totalResults>5</opensearch:totalResults>
+  <opensearch:startIndex>3</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2612.30001v1</id>
+    <title>Sparse Retrieval Baselines for Scientific Question Answering</title>
+    <updated>2026-12-20T08:00:00Z</updated>
+    <link href="https://arxiv.org/abs/2612.30001v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2612.30001v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>BM25 remains a strong baseline for scientific question answering. We compare tokenization choices and field weighting on abstracts of computer science papers.</summary>
+    <category term="cs.IR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-12-20T08:00:00Z</published>
+    <arxiv:primary_category term="cs.IR"/>
+    <author>
+      <name>Grace Hopper</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/cs/0101001v1</id>
+    <title>Automatic Differentiation Tools in Optimization Software</title>
+    <updated>2001-01-03T17:33:59Z</updated>
+    <link href="https://arxiv.org/abs/cs/0101001v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/cs/0101001v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>  We discuss the role of automatic differentiation tools in optimization software. We emphasize issues that are important to large-scale optimization and that have proved useful in the installation of nonlinear solvers in the NEOS Server.</summary>
+    <category term="cs.MS" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2001-01-03T17:33:59Z</published>
+    <arxiv:comment>11 pages</arxiv:comment>
+    <arxiv:primary_category term="cs.MS"/>
+    <author>
+      <name>Jorge J. Moré</name>
+    </author>
+  </entry>
+</feed>

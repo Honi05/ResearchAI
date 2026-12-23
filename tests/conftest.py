@@ -58,3 +58,13 @@ def small_corpus() -> list[Paper]:
     """The 20 synthetic papers in ``tests/fixtures/papers_small.jsonl``."""
     lines = (FIXTURES_DIR / "papers_small.jsonl").read_text(encoding="utf-8").splitlines()
     return [Paper.model_validate_json(line) for line in lines if line.strip()]
+
+
+@pytest.fixture
+def arxiv_feed() -> Callable[[str], str]:
+    """Load a recorded arXiv Atom response from tests/fixtures/arxiv/ by file name."""
+
+    def load(name: str) -> str:
+        return (FIXTURES_DIR / "arxiv" / name).read_text(encoding="utf-8")
+
+    return load

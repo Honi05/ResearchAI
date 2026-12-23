@@ -1,0 +1,74 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/0MIIcwP0V8ZrQQRcj3WGf3A4aDo</id>
+  <title>arXiv Query: search_query=cat:cs.CL&amp;id_list=&amp;start=0&amp;max_results=3</title>
+  <updated>2026-12-23T17:53:56Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=cat:cs.CL&amp;start=0&amp;max_results=3&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>3</opensearch:itemsPerPage>
+  <opensearch:totalResults>5</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2612.37726v1</id>
+    <title>Is Holm Correction the New "Delve"? Tracing AI Influence on Research Design in ICLR Submissions</title>
+    <updated>2026-12-22T18:55:53Z</updated>
+    <link href="https://arxiv.org/abs/2612.37726v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2612.37726v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>LLMs now assist with every stage of AI research, from ideation and implementation to literature search and writing, and fully automated AI scientists seem within reach. But to what extent do LLMs already shape the choices of human researchers? We extract the research idea (problem, method, and evaluation) of all 100K papers submitted to ICLR from 2017 to 2027 and track how the toolkit researchers use to solve technical challenges evolves over time.</summary>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-12-22T18:55:53Z</published>
+    <arxiv:comment>Paper to the blog post, published on December 2, 2026</arxiv:comment>
+    <arxiv:primary_category term="cs.AI"/>
+    <author>
+      <name>Mona Schirmer</name>
+    </author>
+    <author>
+      <name>Edward Eichhorn</name>
+    </author>
+    <author>
+      <name>Metod Jazbec</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2612.31234v2</id>
+    <title>Retrieval-Augmented Generation for
+      Long-Context   Question Answering</title>
+    <updated>2026-12-21T09:12:00Z</updated>
+    <link href="https://arxiv.org/abs/2612.31234v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2612.31234v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>  We study retrieval-augmented generation (RAG) when the
+supporting evidence is spread across very long documents.   We propose a
+two-stage retriever and show gains on three QA benchmarks.
+</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="I.2.7" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-12-10T14:30:00Z</published>
+    <arxiv:comment>v2: added ablations; 12 pages</arxiv:comment>
+    <arxiv:primary_category term="cs.CL"/>
+    <author>
+      <name>Ada  Lovelace</name>
+    </author>
+    <author>
+      <name>Alan Turing</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2612.37656v1</id>
+    <title>Certainly Rational? What LLM Uncertainty Quantification Can Reveal in Strategic Games</title>
+    <updated>2026-12-22T18:24:47Z</updated>
+    <link href="https://arxiv.org/abs/2612.37656v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2612.37656v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Large language models (LLMs) increasingly make strategic decisions in settings where optimal actions depend on the behavior of other decision-makers. We evaluate uncertainty quantification methods based on self-consistency, reflexive assessment, and token-probabilities across nine classical game families and five open-weight LLMs.</summary>
+    <category term="cs.GT" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-12-22T18:24:47Z</published>
+    <arxiv:primary_category term="cs.GT"/>
+    <author>
+      <name>Dylan Bouchard</name>
+    </author>
+    <author>
+      <name>Huiwen Hu</name>
+    </author>
+  </entry>
+</feed>

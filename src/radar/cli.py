@@ -188,3 +188,8 @@ def _register_plan04_commands() -> None:
 
 
 _register_plan04_commands()
+
+# --- Plan 05: eval commands ---------------------------------------------------
+from radar.evals.cli import eval_app  # noqa: E402
+
+app.add_typer(eval_app, name="eval")

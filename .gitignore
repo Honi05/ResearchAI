@@ -31,3 +31,4 @@ reports/*.json
 .vscode/
 .DS_Store
 Thumbs.db
+eval/golden.draft.yaml

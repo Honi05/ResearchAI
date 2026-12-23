@@ -1,0 +1,61 @@
+{# Vars: runs, summary (RunsSummary), chart (ChartData dict), limit. Swapped in by HTMX polling. #}
+{% if not runs %}
+<p class="empty">No runs yet. <a href="/">Ask a question</a> and its timing shows up here.</p>
+{% else %}
+<p class="summary-line">
+  Last {{ summary.count }} run{{ "" if summary.count == 1 else "s" }}:
+  median <strong>{{ summary.p50_total_ms|ms }}</strong>,
+  p95 <strong>{{ summary.p95_total_ms|ms }}</strong>{% if summary.error_count %},
+  <strong class="is-error">{{ summary.error_count }} failed</strong>{% endif %}.
+  On average the model took {{ summary.mean_llm_ms|ms }} and MCP tools {{ summary.mean_tool_ms|ms }} per run.
+</p>
+
+<section class="panel" aria-labelledby="chart-heading">
+  <h2 id="chart-heading">Time per step, latest {{ chart.run_ids|length }} runs</h2>
+  <div class="chart-box">
+    <canvas id="runs-chart" role="img" aria-label="Stacked bar chart of time spent in each pipeline step per run"></canvas>
+  </div>
+  <script type="application/json" id="runs-chart-data">{{ chart|tojson }}</script>
+</section>
+
+<section class="panel" aria-labelledby="steps-heading">
+  <h2 id="steps-heading">Step latency</h2>
+  <table class="data">
+    <thead><tr><th scope="col">Step</th><th scope="col" class="num">Runs</th><th scope="col" class="num">p50</th><th scope="col" class="num">p95</th><th scope="col" class="num">Mean</th></tr></thead>
+    <tbody>
+      {% for n in summary.nodes %}
+      <tr><td>{{ n.node|replace("_", " ") }}</td><td class="num">{{ n.count }}</td><td class="num">{{ n.p50_ms|ms }}</td><td class="num">{{ n.p95_ms|ms }}</td><td class="num">{{ n.mean_ms|ms }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="panel" aria-labelledby="recent-heading">
+  <h2 id="recent-heading">Recent runs</h2>
+  <div class="table-scroll">
+    <table class="data">
+      <thead><tr>
+        <th scope="col">When</th><th scope="col">Question</th><th scope="col">Intent</th><th scope="col">Model</th>
+        <th scope="col" class="num">Total</th><th scope="col" class="num">LLM</th><th scope="col" class="num">Tools</th>
+        <th scope="col" class="num">Tokens</th><th scope="col" class="num">Cited</th><th scope="col">Result</th>
+      </tr></thead>
+      <tbody>
+        {% for r in runs %}
+        <tr>
+          <td class="nowrap">{{ r.created_at|dt }}</td>
+          <td class="question" title="{{ r.question }}">{{ r.question|truncate(80) }}</td>
+          <td>{{ r.intent or "" }}</td>
+          <td class="nowrap">{{ r.model }}</td>
+          <td class="num">{{ r.total_ms|ms }}</td>
+          <td class="num">{{ r.llm_ms|ms }}</td>
+          <td class="num">{{ r.tool_ms|ms }}</td>
+          <td class="num">{{ r.tokens_in }} / {{ r.tokens_out }}</td>
+          <td class="num">{{ r.citations|length }}</td>
+          <td>{% if r.error %}<span class="status status--error" title="{{ r.error }}">Failed</span>{% else %}<span class="status">Answered</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}

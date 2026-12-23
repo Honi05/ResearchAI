@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Knowledge base - Research Radar{% endblock %}
+{% block main %}
+<div class="kb-layout">
+  <section aria-labelledby="kb-heading">
+    <div class="section-head"><h1 id="kb-heading">Knowledge base</h1></div>
+    <div id="kb-stats" hx-get="/kb" hx-trigger="kb-updated from:body" hx-swap="innerHTML">
+      {% include "partials/_kb_stats.html" %}
+    </div>
+  </section>
+
+  <section class="panel ingest" aria-labelledby="ingest-heading">
+    <h2 id="ingest-heading">Ingest from arXiv</h2>
+    <form id="ingest-form" action="/api/ingest" method="post"
+          hx-post="/api/ingest" hx-target="#ingest-result" hx-swap="innerHTML"
+          hx-disabled-elt="find button" hx-indicator="#ingest-busy">
+      <div class="field">
+        <label for="category">Category</label>
+        <input id="category" name="category" type="text" placeholder="cs.CL" autocomplete="off"
+               pattern="[a-z\-]+(\.[A-Za-z\-]+)?" aria-describedby="category-hint">
+        <p id="category-hint" class="hint">An arXiv category such as cs.CL, cs.AI or stat.ML.</p>
+      </div>
+      <div class="field">
+        <label for="query">Search query <span class="optional">(optional)</span></label>
+        <input id="query" name="query" type="text" maxlength="300" placeholder="retrieval augmented generation" autocomplete="off">
+      </div>
+      <div class="field field--narrow">
+        <label for="max_results">Papers to fetch</label>
+        <input id="max_results" name="max_results" type="number" min="1" max="200" value="50" required>
+      </div>
+      <div class="form-actions">
+        <button class="button" type="submit">Ingest from arXiv</button>
+        <span id="ingest-busy" class="busy" role="status">Fetching from arXiv. This takes about 3 seconds per 100 papers.</span>
+      </div>
+    </form>
+    <div id="ingest-result" aria-live="polite"></div>
+  </section>
+</div>
+{% endblock %}

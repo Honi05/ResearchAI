@@ -1,0 +1,29 @@
+{# Vars: stats (KBStats | None), error (str | None), categories (list[CategoryRow]). Swapped in on "kb-updated". #}
+{% if error %}
+<div class="notice notice--error" role="alert">
+  <p class="notice__title">Couldn't read the knowledge base.</p>
+  <p>{{ error }}</p>
+  <p>Check that the MCP server can open the database, then reload this page.</p>
+</div>
+{% elif stats %}
+<dl class="figures">
+  <div><dt>Papers</dt><dd>{{ "{:,}".format(stats.doc_count) }}</dd></div>
+  <div><dt>Average length</dt><dd>{{ stats.avg_doc_len|round|int }} terms</dd></div>
+  <div><dt>Published</dt><dd>{% if stats.earliest_published %}{{ stats.earliest_published.date() }} to {{ stats.latest_published.date() }}{% else %}none yet{% endif %}</dd></div>
+  <div><dt>Last ingest</dt><dd>{{ stats.last_ingest|dt }}</dd></div>
+</dl>
+{% if categories %}
+<h2>Categories</h2>
+<ul class="bars">
+  {% for c in categories %}
+  <li>
+    <span class="bars__name">{{ c.name }}</span>
+    <span class="bars__track"><span class="bars__fill" style="--w: {{ c.pct }}%"></span></span>
+    <span class="bars__count">{{ "{:,}".format(c.count) }}</span>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="empty">No papers yet. Ingest a category such as cs.CL to get started.</p>
+{% endif %}
+{% endif %}

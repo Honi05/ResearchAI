@@ -1,0 +1,38 @@
+{# One finished question/answer pair. Vars: turn (RunRecord), cards (list[PaperCard]). Markup mirrors buildTurn() in ask.js. #}
+<li class="turn">
+  <div class="turn__q">
+    <span class="turn__who">You</span>
+    <p>{{ turn.question }}</p>
+  </div>
+  <article class="turn__a">
+    <span class="turn__who">Radar</span>
+    <div class="answer">{{ turn.answer|cite_links }}</div>
+    {% if turn.error %}
+    <div class="notice notice--error" role="alert"><p>{{ turn.error }}</p></div>
+    {% endif %}
+    {% include "partials/_citations.html" %}
+    {% if turn.flagged_citations %}
+    <p class="turn__flagged">Removed citations that weren't among the retrieved papers: {{ turn.flagged_citations|join(", ") }}</p>
+    {% endif %}
+    <footer class="turn__meta">
+      <span>{{ turn.total_ms|ms }}</span>
+      <span>{{ turn.model }}</span>
+      <span>{{ turn.tokens_in + turn.tokens_out }} tokens</span>
+    </footer>
+    {% if turn.node_timings %}
+    {% set max_ms = turn.node_timings|map(attribute="duration_ms")|max %}
+    <details class="turn__trace">
+      <summary>Trace: {{ turn.node_timings|length }} steps</summary>
+      <ol class="trace">
+        {% for t in turn.node_timings %}
+        <li class="trace__step is-done">
+          <span class="trace__name">{{ t.node|replace("_", " ") }}</span>
+          <span class="trace__bar" style="--w: {{ ((t.duration_ms / max_ms * 100) if max_ms else 0)|round(1) }}%"></span>
+          <span class="trace__ms">{{ t.duration_ms|ms }}</span>
+        </li>
+        {% endfor %}
+      </ol>
+    </details>
+    {% endif %}
+  </article>
+</li>

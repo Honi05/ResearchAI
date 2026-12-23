@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Runs - Research Radar{% endblock %}
+{% block main %}
+<div class="section-head">
+  <h1>Runs</h1>
+  <button class="button button--quiet" type="button"
+          hx-get="/runs?limit={{ limit }}" hx-target="#runs-body" hx-swap="innerHTML">Refresh</button>
+</div>
+<div id="runs-body" hx-get="/runs?limit={{ limit }}" hx-trigger="every 20s [document.visibilityState === 'visible']" hx-swap="innerHTML">
+  {% include "partials/_runs_body.html" %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js"
+        integrity="sha384-15+MaZPOQzB6LgzespevqKOM2SRE6r5627BhWsFOtm0OQQS0adbw35Gsmt3mxPVE"
+        crossorigin="anonymous" defer></script>
+<script src="{{ url_for('static', path='runs.js') }}" defer></script>
+{% endblock %}

@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Ask - Research Radar{% endblock %}
+{% block main %}
+<div class="ask-layout">
+  <section class="conversation" aria-labelledby="ask-heading">
+    <div class="section-head">
+      <h1 id="ask-heading">Ask</h1>
+      <a class="button button--quiet" href="/?new=1">New conversation</a>
+    </div>
+
+    <ol id="thread" class="thread" aria-live="polite">
+      {% for turn in turns %}
+        {% set cards = cards_by_run[turn.run_id] %}
+        {% include "partials/_turn.html" %}
+      {% endfor %}
+    </ol>
+    <p id="thread-empty" class="empty"{% if turns %} hidden{% endif %}>
+      Ask a question about the papers in your knowledge base. Answers cite arXiv ids you can open, and follow-up questions keep the context of this conversation.
+    </p>
+
+    <form id="ask-form" class="composer" data-thread-id="{{ thread_id }}">
+      <label class="visually-hidden" for="question">Question</label>
+      <textarea id="question" name="question" rows="3" maxlength="2000" required
+                placeholder="What's new in retrieval-augmented generation this month?"></textarea>
+      <div class="composer__row">
+        <span class="composer__hint">Enter to ask, Shift+Enter for a new line</span>
+        <button class="button" type="submit">Ask</button>
+      </div>
+    </form>
+  </section>
+
+  <aside class="trace-panel" aria-labelledby="trace-heading">
+    <h2 id="trace-heading">Trace</h2>
+    <ol id="trace" class="trace" aria-live="polite"></ol>
+    <p id="trace-empty" class="empty">Each step of the answer pipeline shows up here while it runs, with how long it took.</p>
+    <p id="trace-total" class="trace__total" hidden></p>
+  </aside>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', path='ask.js') }}" defer></script>
+{% endblock %}

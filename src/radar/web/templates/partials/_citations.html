@@ -1,0 +1,12 @@
+{# Vars: cards (list[PaperCard]). Markup mirrors renderCards() in ask.js. #}
+{% if cards %}
+<ul class="citations" aria-label="Cited papers">
+  {% for c in cards %}
+  <li class="paper">
+    <a class="paper__title" href="{{ c.url }}" target="_blank" rel="noopener">{{ c.title or "arXiv " ~ c.id }}</a>
+    {% if c.authors %}<p class="paper__authors">{{ c.authors }}</p>{% endif %}
+    <p class="paper__meta"><span>{{ c.id }}</span>{% if c.published %}<span>{{ c.published }}</span>{% endif %}</p>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}

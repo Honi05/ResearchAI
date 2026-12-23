@@ -56,13 +56,13 @@ def metrics_from_config(config: RunnableConfig | None) -> RunMetrics:
     if isinstance(metrics, RunMetrics):
         return metrics
     fresh = RunMetrics()
-    if config is not None and "configurable" in config:
-        config["configurable"][METRICS_KEY] = fresh
+    if config is not None:
+        config.setdefault("configurable", {})[METRICS_KEY] = fresh
     return fresh
 
 
 class LLMTimingCallback(AsyncCallbackHandler):
-    """Accumulates wall-clock LLM time and token usage (``usage_metadata``) into a RunMetrics."""
+    """Accumulates summed per-call LLM time (not wall-clock), tokens and errors into RunMetrics."""
 
     def __init__(self, metrics: RunMetrics) -> None:
         super().__init__()
@@ -131,6 +131,7 @@ class LLMTimingCallback(AsyncCallbackHandler):
         **kwargs: Any,
     ) -> None:
         self._stop(run_id)
+        self.metrics.add_error("llm", error)
 
 
 def timed[S](name: str) -> Callable[[AsyncNode[S]], AsyncNode[S]]:

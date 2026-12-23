@@ -36,6 +36,7 @@ async def test_callback_counts_time_of_failed_calls() -> None:
         await model.ainvoke("x", config={"callbacks": [LLMTimingCallback(metrics)]})
     assert metrics.llm_calls == 1
     assert metrics.tokens_in == 0
+    assert any("boom" in e and e.startswith("llm:") for e in metrics.errors)
 
 
 async def test_timed_appends_node_timing() -> None:
@@ -57,6 +58,13 @@ def test_metrics_from_config_creates_and_stores_when_missing() -> None:
     metrics = metrics_from_config(config)
     assert config["configurable"][METRICS_KEY] is metrics
     assert metrics_from_config(config) is metrics
+
+
+def test_metrics_from_config_attaches_when_configurable_missing() -> None:
+    config: RunnableConfig = {}
+    metrics = metrics_from_config(config)
+    assert metrics_from_config(config) is metrics
+    assert config["configurable"][METRICS_KEY] is metrics
 
 
 def test_run_config_tags_metadata_and_root_run_id() -> None:

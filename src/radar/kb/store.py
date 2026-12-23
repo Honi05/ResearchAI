@@ -41,10 +41,6 @@ def _opt_from_db(value: str | None) -> datetime | None:
     return _from_db(value) if value is not None else None
 
 
-def _placeholders(n: int) -> str:
-    return ",".join("?" * n)
-
-
 def _doc_tokens(paper: Paper) -> list[str]:
     return tokenize(paper.title) * TITLE_WEIGHT + tokenize(paper.abstract)
 
@@ -243,18 +239,18 @@ class KnowledgeBase:
             "JOIN terms t ON t.term = p.term "
             "JOIN doc_stats s ON s.doc_id = p.doc_id "
             "JOIN papers d ON d.id = p.doc_id "
-            f"WHERE p.term IN ({_placeholders(len(terms))})"
+            "WHERE p.term IN (SELECT value FROM json_each(?))"
         )
-        params: list[Any] = list(terms)
+        params: list[Any] = [json.dumps(terms)]
         if since is not None:
             sql += " AND d.published >= ?"
             params.append(_to_db(datetime.combine(since, time.min, tzinfo=UTC)))
         if categories:
             sql += (
                 " AND EXISTS (SELECT 1 FROM json_each(d.categories) c "
-                f"WHERE c.value IN ({_placeholders(len(categories))}))"
+                "WHERE c.value IN (SELECT value FROM json_each(?)))"
             )
-            params.extend(categories)
+            params.append(json.dumps(categories))
 
         with self._lock:
             n_docs, avg_len = self._meta_counts()
@@ -269,8 +265,8 @@ class KnowledgeBase:
             ids = [doc_id for doc_id, _ in ranked]
             detail_rows = self._conn.execute(
                 "SELECT id, title, abstract, published FROM papers "
-                f"WHERE id IN ({_placeholders(len(ids))})",
-                ids,
+                "WHERE id IN (SELECT value FROM json_each(?))",
+                (json.dumps(ids),),
             ).fetchall()
         details = {row["id"]: row for row in detail_rows}
         return [

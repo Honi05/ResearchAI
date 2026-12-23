@@ -90,6 +90,11 @@ class TestEdgeCases:
         query = " ".join(f"word{i}" for i in range(5000)) + " alpha"
         assert [h.id for h in greek_kb.search(query)] == ["d1", "d2"]
 
+    def test_huge_distinct_term_query_does_not_raise(self, greek_kb: KnowledgeBase) -> None:
+        query = " ".join(f"w{i}" for i in range(40000)) + " alpha"
+        assert [h.id for h in greek_kb.search(query)] == ["d1", "d2"]
+        assert isinstance(greek_kb.search(" ".join(f"w{i}" for i in range(40000))), list)
+
 
 class TestFilters:
     @pytest.fixture

@@ -161,8 +161,11 @@ async def _chat(
 
 
 def _fail(console: Console, exc: Exception) -> typer.Exit:
+    from radar.mcp_client import RadarConnectionError
+
     logger.debug("command failed", exc_info=exc)
-    console.print(f"[red]error:[/] {escape(f'{type(exc).__name__}: {exc}')}")
+    message = str(exc) if isinstance(exc, RadarConnectionError) else f"{type(exc).__name__}: {exc}"
+    console.print(f"[red]error:[/] {escape(message)}")
     return typer.Exit(1)
 
 

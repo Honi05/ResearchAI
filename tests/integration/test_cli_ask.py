@@ -96,6 +96,24 @@ def test_ask_reports_runtime_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "Plan 05" in result.output
 
 
+def test_ask_prints_connection_error_cleanly(monkeypatch: pytest.MonkeyPatch) -> None:
+    from radar.mcp_client import RadarConnectionError
+
+    message = "could not connect to the Research Radar MCP server over streamable HTTP at X"
+
+    @asynccontextmanager
+    async def unreachable(settings: Settings, **kwargs: Any) -> AsyncIterator[Runtime]:
+        raise RadarConnectionError(message)
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(runtime_module, "open_runtime", unreachable)
+    result = CliRunner().invoke(app, ["ask", "q"])
+    assert result.exit_code == 1
+    assert f"error: {message}" in " ".join(result.output.split())
+    assert "RadarConnectionError" not in result.output
+    assert "Traceback" not in result.output
+
+
 def test_chat_keeps_one_thread_across_questions(fake_runtime: dict[str, Any]) -> None:
     result = CliRunner().invoke(
         app, ["chat", "--thread", "chat-1"], input="What is Mamba?\nAnd its limits?\nexit\n"

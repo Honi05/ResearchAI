@@ -43,6 +43,12 @@ class RadarToolError(Exception):
         self.tool = tool
 
 
+class RadarConnectionError(Exception):
+    """The MCP server could not be reached or crashed while the session was starting.
+
+    The message names the transport and target (URL, or command + DB path)."""
+
+
 class RadarTools(Protocol):
     """What the graph needs from the knowledge base. Fakes may use a plain `tool_ms` attribute."""
 
@@ -167,17 +173,59 @@ def mcp_connection(settings: Settings, *, allow_write: bool = False) -> dict[str
     return {"transport": "stdio", "command": sys.executable, "args": args, "env": env}
 
 
+def _innermost(exc: BaseException) -> BaseException:
+    """Unwrap (nested) exception groups to their first leaf exception."""
+    while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        exc = exc.exceptions[0]
+    return exc
+
+
+def describe_target(settings: Settings) -> str:
+    """Human-readable transport + target of the MCP connection (for error messages)."""
+    if settings.mcp_transport == "http":
+        return f"streamable HTTP at {settings.mcp_url}"
+    return (
+        f"stdio (command: {sys.executable} -m radar mcp, "
+        f"RADAR_DB_PATH={settings.db_path.resolve()})"
+    )
+
+
+def _connection_error(settings: Settings, cause: BaseException) -> RadarConnectionError:
+    detail = f"{type(cause).__name__}: {cause}".rstrip(": ")
+    hint = ""
+    if settings.mcp_transport == "stdio" and isinstance(cause, McpError):
+        hint = " - the server process exited during startup; its error output is shown above"
+    elif settings.mcp_transport == "http":
+        hint = " - is `radar mcp --http` running there?"
+    return RadarConnectionError(
+        f"could not connect to the Research Radar MCP server over "
+        f"{describe_target(settings)}: {detail}{hint}"
+    )
+
+
 @asynccontextmanager
 async def open_radar_tools(
     settings: Settings,
 ) -> AsyncIterator[tuple[McpRadarTools, list[BaseTool]]]:
-    """Open one MCP session; yield the typed wrapper and LangChain tools sharing a ToolTimer."""
+    """Open one MCP session; yield the typed wrapper and LangChain tools sharing a ToolTimer.
+
+    Failures while connecting/initialising (server unreachable, child crashed at startup)
+    raise :class:`RadarConnectionError`; exceptions from the caller's block pass through.
+    """
     client = MultiServerMCPClient({SERVER_KEY: cast(Connection, mcp_connection(settings))})
     timer = ToolTimer()
-    async with client.session(SERVER_KEY) as session:
-        lc_tools = await load_mcp_tools(
-            session,
-            tool_interceptors=[ToolTimingInterceptor(timer)],
-            server_name=SERVER_KEY,
-        )
-        yield McpRadarTools(session, timer=timer), lc_tools
+    connected = False
+    try:
+        async with client.session(SERVER_KEY) as session:
+            lc_tools = await load_mcp_tools(
+                session,
+                tool_interceptors=[ToolTimingInterceptor(timer)],
+                server_name=SERVER_KEY,
+            )
+            connected = True
+            yield McpRadarTools(session, timer=timer), lc_tools
+    except (Exception, BaseExceptionGroup) as exc:
+        cause = _innermost(exc)
+        if connected or not isinstance(cause, Exception):
+            raise
+        raise _connection_error(settings, cause) from exc

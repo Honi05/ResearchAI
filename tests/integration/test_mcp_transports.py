@@ -10,10 +10,11 @@ import sys
 from pathlib import Path
 
 import httpx
+import pytest
 
 from radar.config import Settings
 from radar.kb.store import KnowledgeBase
-from radar.mcp_client import open_radar_tools
+from radar.mcp_client import RadarConnectionError, open_radar_tools
 
 
 async def test_stdio_subprocess_end_to_end(mcp_kb: KnowledgeBase, mcp_db_path: Path) -> None:
@@ -84,3 +85,43 @@ async def test_streamable_http_subprocess(mcp_kb: KnowledgeBase, mcp_db_path: Pa
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
+
+
+async def test_unreachable_http_url_raises_readable_connection_error() -> None:
+    url = f"http://127.0.0.1:{_free_port()}/mcp"  # nothing listens there
+    settings = Settings(_env_file=None, mcp_transport="http", mcp_url=url)
+    async with asyncio.timeout(60):
+        with pytest.raises(RadarConnectionError) as excinfo:
+            async with open_radar_tools(settings):
+                pass  # pragma: no cover
+    message = str(excinfo.value)
+    assert "streamable HTTP" in message and url in message
+    assert "TaskGroup" not in message
+
+
+async def test_stdio_child_crash_at_startup_raises_readable_connection_error(
+    tmp_path: Path,
+) -> None:
+    # RADAR_DB_PATH pointing at a directory: the child fails to open SQLite and exits.
+    settings = Settings(_env_file=None, mcp_transport="stdio", db_path=tmp_path)
+    async with asyncio.timeout(60):
+        with pytest.raises(RadarConnectionError) as excinfo:
+            async with open_radar_tools(settings):
+                pass  # pragma: no cover
+    message = str(excinfo.value)
+    assert "stdio" in message and str(tmp_path.resolve()) in message
+    assert "-m radar mcp" in message
+    assert "TaskGroup" not in message
+
+
+async def test_errors_inside_the_session_block_are_not_rewrapped(
+    mcp_kb: KnowledgeBase, mcp_db_path: Path
+) -> None:
+    mcp_kb.close()
+    settings = Settings(_env_file=None, db_path=mcp_db_path, mcp_transport="stdio")
+    async with asyncio.timeout(60):
+        with pytest.raises(BaseException) as excinfo:
+            async with open_radar_tools(settings):
+                raise ValueError("caller bug")
+    assert not isinstance(excinfo.value, RadarConnectionError)
+    assert "caller bug" in repr(excinfo.value)

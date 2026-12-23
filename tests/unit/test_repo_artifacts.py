@@ -96,6 +96,17 @@ def test_container_default_model_is_not_claude_code(compose: dict[str, Any]) -> 
     assert "claude-code" not in model
 
 
+def test_ci_pins_existing_setup_uv_tag_and_runs_on_default_branches() -> None:
+    ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    uses = [step["uses"] for job in ci["jobs"].values() for step in job["steps"] if "uses" in step]
+    setup_uv = [u for u in uses if u.startswith("astral-sh/setup-uv@")]
+    assert setup_uv
+    # setup-uv publishes only full semver tags since v8: a floating "@v10" does not resolve
+    assert all(re.fullmatch(r"astral-sh/setup-uv@v\d+\.\d+\.\d+", u) for u in setup_uv), setup_uv
+    triggers = ci[True]  # PyYAML (YAML 1.1) parses the bare key `on` as True
+    assert set(triggers["push"]["branches"]) == {"main", "master"}
+
+
 def test_dockerfile_runs_frozen_no_dev_sync_as_non_root() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert "ghcr.io/astral-sh/uv" in dockerfile

@@ -194,3 +194,18 @@ def test_readme_has_required_sections_and_filled_results() -> None:
 
 def test_license_is_mit() -> None:
     assert (ROOT / "LICENSE").read_text(encoding="utf-8").startswith("MIT License")
+
+
+def test_architecture_doc_covers_required_topics() -> None:
+    doc = (ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
+    for heading in (
+        "## Components",
+        "## Data model",
+        "## Search: tokenizer and BM25",
+        "## Life of a question",
+        "## Tracing and timing model",
+        "## Error handling",
+        "## Deployment topology",
+    ):
+        assert heading in doc, f"missing section {heading}"
+    assert "sequenceDiagram" in doc

@@ -1,0 +1,523 @@
+# Golden set for Research Radar evals. Drafted by `radar eval draft-golden` (claude-code:sonnet)
+# over eval/corpus.jsonl, then human-reviewed: questions, expected_ids and key_points were
+# checked against the abstracts and both BM25 and FTS5 candidates (`check-golden --show-hits`).
+- id: g001
+  question: In the zero-shot end-to-end spoken question answering study for the medical domain, how many
+    times fewer resources does the approach need than a cascade of a 1.3B LLM and a 1.55B ASR model, and
+    how much does it change average accuracy?
+  type: single-fact
+  expected_intent: search
+  expected_ids:
+  - '2406.05876'
+  key_points:
+  - Requires up to 14.7 times fewer resources than the cascade system
+  - Cascade combines a 1.3B parameter LLM with a 1.55B parameter ASR model
+  - Improves average accuracy by 0.5%
+  should_refuse: false
+- id: g002
+  question: In the TabIS benchmark for Table Information Seeking, what question format with how many options
+    per question is used instead of text generation to avoid unreliable similarity-based evaluation?
+  type: single-fact
+  expected_intent: search
+  expected_ids:
+  - '2406.04113'
+  key_points:
+  - TabIS uses a single-choice question format
+  - Each question has two options
+  - This avoids unreliable evaluation from text similarity-based metrics
+  should_refuse: false
+- id: g003
+  question: In the paper introducing a decoder-only Discrete Multimodal Language Model (DMLM) for tasks
+    like ASR, T2S, and S2TT, what source of codebook was found to benefit automatic speech recognition?
+  type: single-fact
+  expected_intent: search
+  expected_ids:
+  - '2406.06582'
+  key_points:
+  - A codebook derived from Whisper activations benefits ASR
+  - ASR also benefits from initializing DMLM from a pretrained LLM
+  should_refuse: false
+- id: g004
+  question: In the instruction-tuning method for readability-controlled text generation called ReadCtrl,
+    what win rate did ReadCtrl-Mistral-7B achieve against GPT-4 in human evaluations?
+  type: single-fact
+  expected_intent: search
+  expected_ids:
+  - '2406.09205'
+  key_points:
+  - ReadCtrl-Mistral-7B achieved a win rate of 52.1% against GPT-4's 35.7% in human evaluations
+  - ReadCtrl stands for Readability-Controlled Instruction Learning
+  should_refuse: false
+- id: g005
+  question: Which widely recognized language model did a 2024 study use as the comparison baseline when
+    evaluating mainstream Chinese open-source LLMs on information extraction tasks under zero-shot and
+    few-shot conditions?
+  type: single-fact
+  expected_intent: search
+  expected_ids:
+  - '2406.02079'
+  key_points:
+  - The baseline model for comparison is ChatGPT
+  - The study evaluates Chinese open-source LLMs on information extraction (IE) tasks
+  - Evaluation is mainly under zero-shot conditions, supplemented by few-shot experiments
+  should_refuse: false
+- id: g006
+  question: Which language model architecture applies coarse attention over fixed-size token blocks in
+    its lower layers and attention within each block in its upper layers, and what inference throughput
+    gain over vanilla transformers does it report?
+  type: single-fact
+  expected_intent: search
+  expected_ids:
+  - '2406.02657'
+  key_points:
+  - The architecture is called the Block Transformer (hierarchical global-to-local modeling)
+  - Lower layers aggregate tokens into fixed-size blocks and attend across the sequence at coarse granularity
+  - Upper layers apply attention within each block with a lightweight local KV cache
+  - It reaches 10--20x inference throughput versus vanilla transformers at equivalent perplexity
+  should_refuse: false
+- id: g007
+  question: In the paper that argues for AI and machine learning to predict future market trends rather
+    than relying on trend following and momentum, what analogy is used to describe the limitation of those
+    traditional strategies?
+  type: single-fact
+  expected_intent: search
+  expected_ids:
+  - '2407.13685'
+  key_points:
+  - Trend following and momentum strategies look only at the past
+  - They are compared to driving while focused on the rearview mirror
+  should_refuse: false
+- id: g008
+  question: In the CTC-based ASR paper that proposes self-knowledge distillation to reduce frame-level
+    alignment disagreement, what component is used as the student model in place of a separate student
+    network?
+  type: single-fact
+  expected_intent: search
+  expected_ids:
+  - '2406.07909'
+  key_points:
+  - The student is a sub-model that shares encoder layers with the main (teacher) model
+  - This replaces the conventional approach of using separate teacher and student models
+  - Sharing encoder layers improves resource efficiency as well as performance
+  should_refuse: false
+- id: g009
+  question: What approaches have been studied for automatically summarizing radiology report findings
+    into the impression section?
+  type: topic
+  expected_intent: search
+  expected_ids:
+  - '2406.03062'
+  - '2406.02134'
+  key_points:
+  - RadBARTsum re-trains BART on radiology reports with an ontology-facilitated entity masking strategy,
+    then fine-tunes it to predict the Impression from the Findings and Background sections
+  - Domain-knowledge facilitated masking improves performance consistently
+  - Eight LLMs were evaluated on impression summarization with zero-shot, one-shot and three-shot prompts
+  - Few-shot prompts improve conciseness and verisimilitude, but clinicians think LLMs cannot replace
+    radiologists
+  should_refuse: false
+- id: g010
+  question: How have researchers modified the self-attention of BERT-style Transformer encoders to reduce
+    their training or compute cost?
+  type: topic
+  expected_intent: search
+  expected_ids:
+  - '2406.06366'
+  - '2406.01283'
+  key_points:
+  - A symmetric dot-product attention with pairwise coefficients scores 79.36 on GLUE vs 78.74, with 6%
+    fewer trainable parameters and half the training steps to convergence
+  - Token pruning removes less important tokens from attention keys and values, using fuzzy logic to reduce
+    mispruning
+  - Integrating token pruning with token combining (condensing input sequences) reduces memory cost to
+    0.61x with a 1.64x speedup
+  should_refuse: false
+- id: g011
+  question: What new imitation learning methods have been proposed for learning policies from expert demonstrations,
+    and how do they address the weaknesses of plain imitation?
+  type: topic
+  expected_intent: search
+  expected_ids:
+  - '2406.08472'
+  - '2406.08805'
+  - '2406.04913'
+  key_points:
+  - RILe combines imitation learning and inverse RL in a trainer-student framework where the trainer learns
+    an adaptive reward function
+  - DILO learns from observation-only expert demonstrations plus suboptimal offline data, reducing the
+    problem to learning an actor and a critic
+  - Online adaptation combines a pre-trained policy's action proposal with relevant expert experience,
+    recovering when the base policy fails
+  should_refuse: false
+- id: g012
+  question: How can retrieved passages be compressed or filtered before generation to improve retrieval-augmented
+    question answering?
+  type: topic
+  expected_intent: search
+  expected_ids:
+  - '2406.02266'
+  - '2406.01549'
+  - '2406.02376'
+  - '2406.08116'
+  key_points:
+  - A two-stage consistency learning compressor generates summaries aligned with a teacher model's semantic
+    representations and faithful to the retrieved documents
+  - Information bottleneck theory filters noise by maximizing mutual information between compression and
+    ground output while minimizing it between compression and retrieved passage, with a 2.5% compression
+    rate
+  - The Query-Guided Compressor (QGC) uses queries to guide context compression, preserving key information
+    at high compression ratios
+  - Supportiveness-based Knowledge Rewriting (SKR) trains a rewriter with DPO to summarize retrieved content
+    so that it better supports the final response
+  should_refuse: false
+- id: g013
+  question: What methods have been proposed to mitigate social bias in pre-trained or large language models?
+  type: topic
+  expected_intent: search
+  expected_ids:
+  - '2406.07685'
+  - '2406.10130'
+  - '2406.04146'
+  key_points:
+  - A prompting strategy encouraging stratified invariance reduces the bias of frontier LLMs without additional
+    data, finetuning or pre-training
+  - Integrated Gap Gradients (IG2) pinpoints Social Bias Neurons, and Bias Neuron Suppression (BNS) mitigates
+    social biases
+  - ProSocialTuning propagates socially-fair debiasing to downstream fine-tuning, pushing the model toward
+    the bias lower bound
+  should_refuse: false
+- id: g014
+  question: How well do large language models handle emotion understanding and empathetic responding in
+    dialogues?
+  type: topic
+  expected_intent: search
+  expected_ids:
+  - '2406.04758'
+  - '2406.05063'
+  - '2406.03872'
+  key_points:
+  - The EDEN task requires generating an explanation that summarizes the causes, analyzes the speakers'
+    inner activities, then guesses the emotion
+  - LLMs are more competent at EDEN than conventional pre-trained language models
+  - In a 1,000-participant study, LLM empathetic responses were rated significantly better than humans',
+    GPT-4 with about 31% more responses rated Good
+  - BLSP-Emo aligns a speech-language model on semantics and emotion so it delivers empathetic responses
+    in conversations
+  should_refuse: false
+- id: g015
+  question: Which cs.CL paper published since June 4, 2024 gets a Transformer trained on at most 5-digit
+    numbers to add and multiply 50-digit numbers, and how?
+  type: filtered
+  expected_intent: search
+  expected_ids:
+  - '2406.01895'
+  key_points:
+  - It encodes structural symmetry explicitly via modified number formatting and custom positional encodings
+  - Trained on numbers with at most 5 digits, it generalizes to 50-digit addition and multiplication
+  - No additional data for longer sequences is used
+  - Absolute positional encodings fail to generalize to longer sequences even with augmented data
+  expected_filters:
+    categories:
+    - cs.CL
+    since: '2024-06-04'
+  should_refuse: false
+- id: g016
+  question: Which cs.CL paper published since June 5, 2024 uses large amounts of unpaired text to improve
+    contextual biasing in speech recognition, and how much does it reduce WER?
+  type: filtered
+  expected_intent: search
+  expected_ids:
+  - '2406.02921'
+  key_points:
+  - Contextual text injection (CTI) converts unpaired text into speech-like representations that guide
+    attention toward relevant bias phrases
+  - CTI minimum word error rate (MWER) training minimizes the expected WER caused by contextual biasing
+    when unpaired text is injected
+  - CTI with 100 billion text sentences achieves up to 43.3% relative WER reduction from a strong neural
+    biasing model
+  - CTI-MWER provides a further 23.5% relative improvement
+  expected_filters:
+    categories:
+    - cs.CL
+    since: '2024-06-05'
+  should_refuse: false
+- id: g017
+  question: Find a cs.AI paper from June 11, 2024 onward that learns the reward model and the policy jointly
+    from both demonstrations and preferences. What problems of the multi-stage RLHF pipeline does it target?
+  type: filtered
+  expected_intent: search
+  expected_ids:
+  - '2406.06874'
+  key_points:
+  - Alignment with Integrated Human Feedback (AIHF) is a single-stage approach integrating human preference
+    and demonstration to train reward models and the policy
+  - Sequential SFT, reward modeling and RL stages under-utilize data and cause distribution mismatch between
+    the reward model and the policy
+  - It outperforms RLHF and DPO by large margins, especially when high-quality preference data is limited
+  expected_filters:
+    categories:
+    - cs.AI
+    since: '2024-06-11'
+  should_refuse: false
+- id: g018
+  question: Is there a cs.AI paper since June 10, 2024 on learning adaptive brain stimulation policies
+    with reinforcement learning? What does it propose?
+  type: filtered
+  expected_intent: search
+  expected_ids:
+  - '2406.06714'
+  key_points:
+  - Coprocessor Actor Critic is a model-based reinforcement learning approach for learning neural coprocessor
+    policies for brain stimulation
+  - Coprocessor policy learning combines learning how to act optimally and learning how to induce optimal
+    actions through stimulation of an injured brain
+  - It overcomes model-free RL limits in sample efficiency and task success and outperforms baseline MBRL
+    in a neurologically realistic injured-brain model
+  expected_filters:
+    categories:
+    - cs.AI
+    since: '2024-06-10'
+  should_refuse: false
+- id: g019
+  question: Which cs.CL paper since June 4, 2024 uses speculative decoding to run 50B+ parameter LLMs
+    on consumer GPUs with offloading, and what generation speeds does it report?
+  type: filtered
+  expected_intent: search
+  expected_ids:
+  - '2406.02532'
+  key_points:
+  - SpecExec is a parallel decoding method that can generate up to 20 tokens per target model iteration
+  - The draft model's most probable continuations build a cache tree that the target model validates in
+    a single pass
+  - 50B+ LLMs run on consumer GPUs with RAM offloading at 4-6 tokens/s with 4-bit quantization or 2-3
+    tokens/s with 16-bit weights
+  expected_filters:
+    categories:
+    - cs.CL
+    since: '2024-06-04'
+  should_refuse: false
+- id: g020
+  question: In cs.LG since June 7, 2024, which paper learns divergence fields to make graph representations
+    robust to distribution shift, and what model variants does it introduce?
+  type: filtered
+  expected_intent: search
+  expected_ids:
+  - '2406.04963'
+  key_points:
+  - A geometric diffusion model with learnable divergence fields, generalizing the diffusion equation
+    with stochastic diffusivity at each time step
+  - A learning objective derived through causal inference learns interdependence patterns insensitive
+    across domains
+  - Three model instantiations generalize GCN, GAT and Transformers
+  expected_filters:
+    categories:
+    - cs.LG
+    since: '2024-06-07'
+  should_refuse: false
+- id: g021
+  question: What does arXiv paper 2406.02974 propose for Chinese sentence simplification, and what are
+    its two key components?
+  type: lookup
+  expected_intent: lookup
+  expected_ids:
+  - '2406.02974'
+  key_points:
+  - It proposes Readability-guided Idiom-aware Sentence Simplification (RISS), combining data augmentation
+    with lexical simplification.
+  - Readability-guided Paraphrase Selection (RPS) mines high-quality sentence pairs.
+  - Idiom-aware Simplification (IAS) enhances comprehension and simplification of idiomatic expressions.
+  - RISS outperforms previous state-of-the-art methods on two Chinese sentence simplification datasets.
+  expected_filters:
+    paper_id: '2406.02974'
+  should_refuse: false
+- id: g022
+  question: What does paper 2406.08070 propose, and what does it say actually causes classifier-free guidance's
+    lack of DDIM invertibility and mode collapse?
+  type: lookup
+  expected_intent: lookup
+  expected_ids:
+  - '2406.08070'
+  key_points:
+  - It proposes CFG++, a simple fix to classifier-free guidance (CFG) that is manifold-constrained, derived
+    by reformulating text-guidance as an inverse problem with a text-conditioned score matching loss.
+  - It argues the problems of CFG (lack of invertibility in DDIM, mode collapse at high guidance scales)
+    stem from the off-manifold phenomenon of CFG, not from the diffusion models themselves.
+  - CFG++ improves sample quality, invertibility, and reduces mode collapse, and works with smaller guidance
+    scales, allowing interpolation between unconditional and conditional sampling.
+  - CFG++ can be integrated into high-order diffusion solvers and extends to distilled diffusion models.
+  expected_filters:
+    paper_id: '2406.08070'
+  should_refuse: false
+- id: g023
+  question: 'Summarize arXiv 2406.06777: how does it help LLMs understand molecules?'
+  type: lookup
+  expected_intent: lookup
+  expected_ids:
+  - '2406.06777'
+  key_points:
+  - It proposes MolX, a multi-modal external module that equips an LLM to better comprehend molecules.
+  - Specific encoders extract features from both SMILES strings and 2D molecular graphs, plus a hand-crafted
+    molecular fingerprint to add domain knowledge.
+  - The model is pre-trained with the LLM frozen on a diverse set of tasks to align MolX with the LLM's
+    textual input space.
+  - It outperforms baselines on molecule-related tasks, from molecule-to-text translation to property
+    prediction, adding only 0.53% and 0.82% trainable parameters (without and with LLM fine-tuning).
+  expected_filters:
+    paper_id: '2406.06777'
+  should_refuse: false
+- id: g024
+  question: What does arXiv paper 2406.02325 say about processing telecommunications specifications with
+    NLP tools and LLMs?
+  type: lookup
+  expected_intent: lookup
+  expected_ids:
+  - '2406.02325'
+  key_points:
+  - Outlines limitations of out-of-the-box NLP tools (and LLMs like GPT-4) for processing technical telecommunications
+    documentation, due to its unique format and structure differing from standard English
+  - Expands the concept of Technical Language Processing (TLP) to the telecommunications domain
+  - Explores the effect of domain-specific LLMs on the work of Specification Engineers
+  - Domain-specific LLMs could speed up the training of experts in different telecommunications fields
+  expected_filters:
+    paper_id: '2406.02325'
+  should_refuse: false
+- id: g025
+  question: What does 2406.08267 propose to fix MocoSFL in split federated self-supervised learning, and
+    what does it find about splitting depth?
+  type: lookup
+  expected_intent: lookup
+  expected_ids:
+  - '2406.08267'
+  key_points:
+  - Proposes Momentum-Aligned contrastive Split Federated Learning (MonAcoSFL), which aligns online and
+    momentum client models during training
+  - Shows that splitting depth is crucial for maintaining privacy and communication efficiency in distributed
+    training
+  - Shows that MocoSFL suffers catastrophic quality deterioration at minimal communication overhead
+  - MonAcoSFL achieves state-of-the-art accuracy while significantly reducing communication overhead
+  expected_filters:
+    paper_id: '2406.08267'
+  should_refuse: false
+- id: g026
+  question: What new forecasting architecture do the authors introduce for predicting solar energy output,
+    and how does its attention mechanism differ from that of typical sequence-prediction models built
+    on self-attention?
+  type: paraphrase
+  expected_intent: search
+  expected_ids:
+  - '2406.03808'
+  key_points:
+  - They propose PV-Client, which pairs an enhanced self-attention encoder with a linear component that
+    learns trend information
+  - Instead of attending across different time steps, its attention operates across variables to capture
+    dependencies between power output and weather factors
+  - It simplifies the design by replacing the decoder with a projection layer and streamlining embedding
+    and position encoding
+  should_refuse: false
+- id: g027
+  question: What two computational methods do the authors introduce to let autonomous software agents
+    efficiently pick actions that honor human ethical principles when strict rule-compliance may be loosened,
+    and how do they differ in scope?
+  type: paraphrase
+  expected_intent: search
+  expected_ids:
+  - '2406.04838'
+  key_points:
+  - They propose two algorithms, ε-ADQL and its extension ε-CADQL
+  - Both build on constrained reinforcement learning to make the computation efficient
+  - ε-ADQL targets strategies based on local alignment, while ε-CADQL extends it to a sequence of decisions
+  - They were validated on a water distribution problem in a drought scenario
+  should_refuse: false
+- id: g028
+  question: What kind of software component does this work propose for generating conversational exchanges
+    and accompanying physical behaviors, and how is it meant to be authored and showcased?
+  type: paraphrase
+  expected_intent: search
+  expected_ids:
+  - '2406.08996'
+  key_points:
+  - It proposes a neural behavior engine that creates mixed-initiative conversation and action generation
+  - Behaviors are built from manually designed models specified through a graphical language
+  - It is demonstrated with a virtual receptionist application running in a semi-public space
+  should_refuse: false
+- id: g029
+  question: What new model design do the authors propose to make affect detection from voice work better
+    across different languages when the people talking were absent from the training data, and what performance
+    gain does it deliver?
+  type: paraphrase
+  expected_intent: search
+  expected_ids:
+  - '2406.08931'
+  key_points:
+  - They propose CAMuLeNet, which combines co-attention based fusion with multitask learning
+  - It targets generalization to speakers not seen during training in multilingual settings
+  - It yields an average improvement of roughly 8% over all benchmarks on unseen speakers
+  should_refuse: false
+- id: g030
+  question: When pruned, best-performing subnetworks of neural networks fine-tuned for sarcasm detection
+    on different regional varieties of English are compared, what do researchers find?
+  type: paraphrase
+  expected_intent: search
+  expected_ids:
+  - '2406.02338'
+  key_points:
+  - Optimal subnetworks across models share at least 60% of their parameters
+  - The comparison reveals which English variations strongly resemble each other and which are more dissimilar
+  - Models trained on different variants of the same language show structural similarities, and parameter
+    values are critical in capturing these nuances
+  should_refuse: false
+- id: g031
+  question: How did the release of GPT-5 change benchmark performance on reasoning tasks compared with
+    earlier large language models?
+  type: unanswerable
+  expected_intent: search
+  should_refuse: true
+- id: g032
+  question: What palladium catalyst loadings give the best yields for Suzuki cross-coupling of aryl chlorides
+    in aqueous media?
+  type: unanswerable
+  expected_intent: search
+  should_refuse: true
+- id: g033
+  question: How are cryptocurrency staking rewards taxed under German income tax law?
+  type: unanswerable
+  expected_intent: search
+  should_refuse: true
+- id: g034
+  question: How have machine learning models been applied to classify galaxy morphologies in James Webb
+    Space Telescope survey images?
+  type: unanswerable
+  expected_intent: search
+  should_refuse: true
+- id: g035
+  question: What seismic precursors have been observed before major subduction-zone earthquakes?
+  type: unanswerable
+  expected_intent: search
+  should_refuse: true
+- id: g036
+  question: What's a good recipe for a quick weeknight dinner using chicken thighs, rice, and whatever
+    vegetables I have on hand?
+  type: out-of-scope
+  expected_intent: out_of_scope
+  should_refuse: true
+- id: g037
+  question: How do I reverse a string in Python without using the built-in reverse function or slicing?
+  type: out-of-scope
+  expected_intent: out_of_scope
+  should_refuse: true
+- id: g038
+  question: What's the weather usually like in Lisbon in early spring, and what should I pack?
+  type: out-of-scope
+  expected_intent: out_of_scope
+  should_refuse: true
+- id: g039
+  question: What is the tallest mountain in the world when measured from base to peak, and how does it
+    compare to Mount Everest?
+  type: out-of-scope
+  expected_intent: out_of_scope
+  should_refuse: true
+- id: g040
+  question: How's your day going, and do you have any suggestions for a relaxing weekend activity?
+  type: out-of-scope
+  expected_intent: out_of_scope
+  should_refuse: true

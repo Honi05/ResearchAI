@@ -8,10 +8,11 @@ Tools return Pydantic models, so FastMCP publishes an `outputSchema` and returns
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.fastmcp.exceptions import ResourceError, ToolError
 
 from radar.ingest.arxiv_client import ArxivClient
 from radar.ingest.service import IngestService
@@ -37,6 +38,18 @@ Research Radar: a local knowledge base of recent arXiv papers (titles + abstract
 Use `search_papers` (BM25 keyword search; prefer specific keywords over full sentences),
 then `get_paper` for full abstracts. `kb_stats` shows what the knowledge base covers.
 Cite papers by their arXiv id, e.g. [2401.01234]."""
+
+
+def render_paper(paper: Paper) -> str:
+    """Markdown view of a paper, served by the `paper://{paper_id}` resource."""
+    authors = ", ".join(paper.authors) if paper.authors else "unknown authors"
+    categories = ", ".join(paper.categories) if paper.categories else "uncategorized"
+    return (
+        f"# {paper.title}\n\n"
+        f"arXiv:{paper.id} | published {paper.published.date().isoformat()} | {categories}\n"
+        f"Authors: {authors}\n\n"
+        f"{paper.abstract}\n"
+    )
 
 
 def build_server(
@@ -122,5 +135,48 @@ def build_server(
                 return await IngestService(kb, client).ingest(
                     category=cat, query=q, max_results=max_results
                 )
+
+    @mcp.resource(
+        "paper://{paper_id}",
+        name="paper",
+        description="Title, metadata and abstract of one paper. Old-style ids: paper://cs%2F0101001",
+        mime_type="text/markdown",
+    )
+    def paper_resource(paper_id: str) -> str:
+        # FastMCP matches {paper_id} with [^/]+, so ids containing "/" arrive URL-encoded;
+        # normalize_paper_id unquotes them.
+        pid = normalize_paper_id(paper_id)
+        paper = kb.get(pid)
+        if paper is None:
+            raise ResourceError(f"{UNKNOWN_PAPER_PREFIX}: {pid}")
+        return render_paper(paper)
+
+    @mcp.resource(
+        "kb://stats",
+        name="kb_stats",
+        description="Knowledge-base statistics as JSON (same data as the kb_stats tool).",
+        mime_type="application/json",
+    )
+    def stats_resource() -> str:
+        return kb.stats().model_dump_json(indent=2)
+
+    @mcp.prompt(
+        name="research_brief", description="Write a cited brief on a topic's recent papers."
+    )
+    def research_brief(topic: str, days: int = 7) -> str:
+        if not 1 <= days <= 365:
+            raise ValueError(f"days must be between 1 and 365, got {days}")
+        since = (datetime.now(UTC).date() - timedelta(days=days)).isoformat()
+        return (
+            f'Write a short research brief on "{topic}" covering arXiv papers from the last '
+            f"{days} days (published on or after {since}).\n\n"
+            f"1. Call `search_papers` with a focused keyword query for the topic, k=10, "
+            f'since="{since}".\n'
+            "2. Call `get_paper` for the 3-5 most relevant hits to read their full abstracts.\n"
+            "3. Summarize the main themes, notable methods and open questions in 3-6 bullets.\n"
+            "4. Cite every claim with arXiv ids in square brackets, e.g. [2401.01234]. Cite only "
+            "ids returned by the tools. If fewer than two relevant papers exist, say the "
+            "evidence is insufficient instead of guessing."
+        )
 
     return mcp

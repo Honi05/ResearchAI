@@ -1,0 +1,11 @@
+# Retrieval regression gate (tests/integration/test_retrieval_gate.py).
+# Set by `radar eval set-threshold REPORT`: floor(baseline * 100 - 5) / 100.
+retrieval:
+  bm25:
+    mrr: 0.8
+    ndcg@5: 0.76
+    recall@5: 0.78
+  fts5:
+    mrr: 0.81
+    ndcg@5: 0.77
+    recall@5: 0.78

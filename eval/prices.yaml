@@ -1,0 +1,7 @@
+# USD per 1M tokens. Keys: exact model spec ("anthropic:<model>") or provider wildcard ("ollama:*").
+# Models without an entry show cost "n/a" in reports.
+# Fill paid-API rows from the provider's current pricing page before publishing results, e.g.:
+#   "anthropic:<model-id>": {input: <usd>, output: <usd>}
+#   "openai:<model-id>": {input: <usd>, output: <usd>}
+"claude-code:*": {input: 0.0, output: 0.0}   # subscription; marginal cost not metered per token
+"ollama:*": {input: 0.0, output: 0.0}        # local inference

@@ -213,3 +213,34 @@ def serve(
     # No --reload/workers: on Windows uvicorn then keeps the Proactor event loop,
     # which the stdio MCP subprocess needs.
     uvicorn.run(create_app(settings), host=host, port=port, log_level=settings.log_level.lower())
+
+
+# --- Plan 07: `radar kb load` ------------------------------------------------------------
+@kb_app.command("load")
+def kb_load(
+    path: Annotated[Path, typer.Argument(help="JSONL file, one Paper JSON object per line.")],
+    batch_size: Annotated[
+        int, typer.Option("--batch-size", min=1, help="Papers per upsert transaction.")
+    ] = 500,
+) -> None:
+    """Load papers from a JSONL file (e.g. eval/corpus.jsonl) into the KB. No network."""
+    from radar.kb.jsonl import PaperLineError, load_jsonl
+
+    settings = get_settings()
+    try:
+        with KnowledgeBase(settings.db_path) as kb:
+            result = load_jsonl(kb, path, batch_size=batch_size)
+    except FileNotFoundError:
+        typer.echo(f"error: file not found: {path}", err=True)
+        raise typer.Exit(code=2) from None
+    except PaperLineError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    total = result.inserted + result.updated
+    typer.echo(
+        f"loaded {total} papers (inserted={result.inserted}, updated={result.updated}) "
+        f"into {settings.db_path}"
+    )
+
+
+# --- end Plan 07: `radar kb load` --------------------------------------------------------

@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import closing
 from datetime import date
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import typer
 from rich.console import Console
@@ -24,7 +23,6 @@ from radar.evals.corpus import (
     read_corpus,
     write_corpus,
 )
-from radar.evals.drafting import DRAFT_HEADER, draft_golden
 from radar.evals.golden import (
     GoldenError,
     GoldenItem,
@@ -33,7 +31,6 @@ from radar.evals.golden import (
     load_golden,
     validate_against_corpus,
 )
-from radar.evals.judge import LLMJudge
 from radar.evals.pricing import DEFAULT_PRICES_PATH, estimate_cost, load_prices
 from radar.evals.report import (
     CostRow,
@@ -42,30 +39,32 @@ from radar.evals.report import (
     render_markdown,
     write_report,
 )
-from radar.evals.runner import (
-    build_full_report,
-    build_retrieval_report,
-    evaluate_retrieval,
-    full_eval_results,
-    new_eval_id,
-    plan_queries,
-    retrieval_eval_results,
-    retrieval_systems,
-    run_full_eval,
-)
 from radar.evals.thresholds import (
     DEFAULT_THRESHOLDS_PATH,
     thresholds_from_report,
     write_thresholds,
 )
-from radar.graph.react_baseline import ReactUnsupportedModelError
-from radar.graph.runtime import open_runtime
-from radar.ingest.arxiv_client import ArxivClient
-from radar.kb.fts_baseline import FTS5Baseline
 from radar.kb.store import KnowledgeBase
-from radar.llm.factory import get_chat_model
-from radar.mcp_client import RadarConnectionError
 from radar.models import Paper
+
+if TYPE_CHECKING:
+    from langchain_core.language_models import BaseChatModel
+
+# Heavy dependencies (langchain/langgraph/mcp) are imported lazily so that `import radar.cli`
+# stays cheap; tests monkeypatch these two wrappers.
+
+
+def open_runtime(*args: Any, **kwargs: Any) -> Any:
+    from radar.graph.runtime import open_runtime as _open_runtime
+
+    return _open_runtime(*args, **kwargs)
+
+
+def get_chat_model(spec: str) -> BaseChatModel:
+    from radar.llm.factory import get_chat_model as _get_chat_model
+
+    return _get_chat_model(spec)
+
 
 eval_app = typer.Typer(help="Evaluation harness: corpus, golden set, runs, reports.")
 console = Console()
@@ -120,6 +119,8 @@ def fetch_corpus_cmd(
 ) -> None:
     """Fetch cs.AI + cs.CL papers for a fixed date window into the frozen corpus (network)."""
 
+    from radar.ingest.arxiv_client import ArxivClient
+
     async def go() -> list[Paper]:
         async with ArxivClient() as client:
             return await fetch_corpus(
@@ -143,6 +144,8 @@ def draft_golden_cmd(
     model: Annotated[str | None, typer.Option("--model", help="Defaults to RADAR_MODEL.")] = None,
 ) -> None:
     """Draft golden items with an LLM from sampled abstracts (review before use!)."""
+    from radar.evals.drafting import DRAFT_HEADER, draft_golden
+
     spec = model or get_settings().model
     papers = read_corpus(corpus)
     items = asyncio.run(draft_golden(get_chat_model(spec), papers, n=n, seed=seed))
@@ -159,6 +162,10 @@ def check_golden(
 ) -> None:
     """Validate the golden set against the eval corpus; optionally list search candidates
     (B = own BM25 top-10, F = FTS5 top-10, * = already in expected_ids)."""
+    from contextlib import closing
+
+    from radar.kb.fts_baseline import FTS5Baseline
+
     items = _load_golden_or_exit(golden)
     papers = _papers_or_exit(db)
     errors = validate_against_corpus(items, {p.id for p in papers})
@@ -185,6 +192,15 @@ def check_golden(
 def _retrieval_run(
     *, golden: Path, db: Path, reports_dir: Path, with_planner: bool, model_spec: str
 ) -> None:
+    from radar.evals.runner import (
+        build_retrieval_report,
+        evaluate_retrieval,
+        new_eval_id,
+        plan_queries,
+        retrieval_eval_results,
+        retrieval_systems,
+    )
+
     items = _load_golden_or_exit(golden)
     papers = _papers_or_exit(db)
     errors = validate_against_corpus(items, {p.id for p in papers})
@@ -226,6 +242,14 @@ async def _full_run(
     reports_dir: Path,
     prices_path: Path,
 ) -> Path:
+    from radar.evals.judge import LLMJudge
+    from radar.evals.runner import (
+        build_full_report,
+        full_eval_results,
+        new_eval_id,
+        run_full_eval,
+    )
+
     eval_id = new_eval_id()
     judge = LLMJudge(get_chat_model(judge_spec), model_name=judge_spec) if judge_spec else None
     paper_map = {p.id: p for p in papers}
@@ -303,6 +327,9 @@ def run(
     """Run the eval. --retrieval-only is deterministic and needs no LLM."""
     if variant not in ("graph", "react"):
         raise _fail("--variant must be graph or react", code=2)
+    from radar.graph.react_baseline import ReactUnsupportedModelError
+    from radar.mcp_client import RadarConnectionError
+
     base = get_settings()
     spec = model or base.model
     if retrieval_only:
@@ -366,7 +393,10 @@ def compare(
     out: Annotated[Path | None, typer.Option("--out")] = None,
 ) -> None:
     """Comparison table across reports (markdown, for the README)."""
-    loaded = [(path.stem, load_report(path)) for path in reports]
+    try:
+        loaded = [(path.stem, load_report(path)) for path in reports]
+    except (OSError, ValueError) as exc:
+        raise _fail(str(exc)) from exc
     table = render_comparison(loaded)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -385,6 +415,7 @@ def langsmith_cmd(
 ) -> None:
     """Optional: sync the golden set to a LangSmith dataset and run aevaluate() on it."""
     from radar.evals.langsmith_sync import run_langsmith_experiment, sync_golden_dataset
+    from radar.mcp_client import RadarConnectionError
 
     items = _load_golden_or_exit(golden)
     added = sync_golden_dataset(items, dataset_name=dataset)

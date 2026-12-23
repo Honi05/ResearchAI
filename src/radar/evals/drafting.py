@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import random
 from collections.abc import Sequence
@@ -16,6 +17,8 @@ from radar.evals.corpus import CORPUS_END, CORPUS_START
 from radar.evals.golden import GoldenItem, GoldenType
 from radar.llm.structured import astructured
 from radar.models import Filters, Paper
+
+log = logging.getLogger(__name__)
 
 DEFAULT_MIX: dict[GoldenType, int] = {
     "single-fact": 8,
@@ -175,6 +178,10 @@ async def draft_golden(
     next_index = len(items) + 1
     for gtype in ("unanswerable", "out-of-scope"):
         questions = await _refusal_questions(model, gtype, counts[gtype], *window)
+        if len(questions) < counts[gtype]:
+            log.warning(
+                "drafted only %d of %d requested %s questions", len(questions), counts[gtype], gtype
+            )
         for question in questions:
             items.append(
                 GoldenItem.model_validate(

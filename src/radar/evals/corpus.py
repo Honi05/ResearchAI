@@ -93,4 +93,11 @@ async def fetch_corpus(
                     taken += 1
                     collected.setdefault(paper.id, paper)
             log.info("fetched %s: %d/%d", category, taken, per_category)
+        if taken < per_category:
+            log.warning(
+                "%s: stopped at %d/%d papers in the window (source exhausted or page cap hit)",
+                category,
+                taken,
+                per_category,
+            )
     return list(collected.values())

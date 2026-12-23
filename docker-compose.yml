@@ -1,0 +1,99 @@
+# Research Radar local stack.
+#   docker compose up                              # seed KB from eval/corpus.jsonl, start MCP + web
+#   docker compose --profile ollama up             # also run Ollama in a container and pull the model
+#   RADAR_MODEL=anthropic:claude-sonnet-4-5 ANTHROPIC_API_KEY=... docker compose up
+# The claude-code backend is NOT available in containers (it needs your host's logged-in CLI).
+name: research-radar
+
+x-radar-image: &radar-image
+  image: research-radar:local
+  build:
+    context: .
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+
+x-radar-env: &radar-env
+  RADAR_DB_PATH: /data/radar.db
+  RADAR_CHECKPOINT_PATH: /data/checkpoints.db
+  RADAR_MODEL: ${RADAR_MODEL:-ollama:llama3.1}
+  RADAR_JUDGE_MODEL: ${RADAR_JUDGE_MODEL:-ollama:llama3.1}
+  RADAR_LOG_LEVEL: ${RADAR_LOG_LEVEL:-INFO}
+  OLLAMA_HOST: ${OLLAMA_HOST:-http://ollama:11434}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  LANGSMITH_TRACING: ${LANGSMITH_TRACING:-false}
+  LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
+  LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-research-radar}
+
+services:
+  seed:
+    <<: *radar-image
+    environment: *radar-env
+    command: ["kb", "load", "eval/corpus.jsonl"]
+    volumes:
+      - radar-data:/data
+    healthcheck:
+      disable: true
+    restart: "no"
+
+  mcp:
+    <<: *radar-image
+    environment: *radar-env
+    command: ["mcp", "--http", "0.0.0.0:8765"]
+    volumes:
+      - radar-data:/data
+    ports:
+      - "127.0.0.1:${RADAR_MCP_PORT:-8765}:8765"
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8765), 2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    restart: unless-stopped
+
+  web:
+    <<: *radar-image
+    environment:
+      <<: *radar-env
+      RADAR_MCP_TRANSPORT: http
+      RADAR_MCP_URL: http://mcp:8765/mcp
+    command: ["serve", "--host", "0.0.0.0", "--port", "8000"]
+    volumes:
+      - radar-data:/data
+    ports:
+      - "127.0.0.1:${RADAR_WEB_PORT:-8000}:8000"
+    depends_on:
+      mcp:
+        condition: service_healthy
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ollama"]
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  ollama-pull:
+    image: ollama/ollama:latest
+    profiles: ["ollama"]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    command: ["pull", "${OLLAMA_MODEL:-llama3.1}"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+
+volumes:
+  radar-data:
+  ollama-models:

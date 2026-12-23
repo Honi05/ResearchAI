@@ -1,0 +1,111 @@
+"""Sanity checks that deploy config and docs stay in sync with the real code."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+import typer
+import yaml
+
+from radar.cli import app
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def cli_path(tokens: list[str]) -> tuple[list[str], bool]:
+    """Walk `tokens` through the Typer command tree.
+
+    Returns (consumed command names, whether the walk ended on a leaf command).
+    Groups are detected by duck typing: recent Typer vendors its own click, so
+    `isinstance(cmd, click.Group)` is not reliable.
+    """
+    cmd: Any = typer.main.get_command(app)
+    ctx = None
+    consumed: list[str] = []
+    for tok in tokens:
+        if not hasattr(cmd, "get_command"):
+            break
+        sub = cmd.get_command(ctx, tok)
+        if sub is None:
+            break
+        consumed.append(tok)
+        cmd = sub
+    return consumed, not hasattr(cmd, "get_command")
+
+
+@pytest.fixture(scope="module")
+def compose() -> dict[str, Any]:
+    data = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    assert isinstance(data, dict)
+    return data
+
+
+def test_compose_has_expected_services_and_profiles(compose: dict[str, Any]) -> None:
+    services = compose["services"]
+    assert {"seed", "mcp", "web", "ollama", "ollama-pull"} <= set(services)
+    assert "profiles" not in services["seed"]  # `docker compose up` must seed by default
+    assert services["ollama"]["profiles"] == ["ollama"]
+    assert services["ollama-pull"]["profiles"] == ["ollama"]
+
+
+@pytest.mark.parametrize(
+    ("service", "expected_path"),
+    [("seed", ["kb", "load"]), ("mcp", ["mcp"]), ("web", ["serve"])],
+)
+def test_compose_commands_are_real_cli_commands(
+    compose: dict[str, Any], service: str, expected_path: list[str]
+) -> None:
+    command = compose["services"][service]["command"]
+    consumed, is_leaf = cli_path(command)
+    assert consumed == expected_path
+    assert is_leaf
+
+
+def test_seed_loads_committed_corpus(compose: dict[str, Any]) -> None:
+    command = compose["services"]["seed"]["command"]
+    assert command[:2] == ["kb", "load"]
+    assert (ROOT / command[2]).is_file()
+
+
+def test_web_talks_to_mcp_over_http(compose: dict[str, Any]) -> None:
+    mcp = compose["services"]["mcp"]
+    web = compose["services"]["web"]
+    assert mcp["command"] == ["mcp", "--http", "0.0.0.0:8765"]
+    assert web["environment"]["RADAR_MCP_TRANSPORT"] == "http"
+    assert web["environment"]["RADAR_MCP_URL"] == "http://mcp:8765/mcp"
+    assert web["depends_on"]["mcp"]["condition"] == "service_healthy"
+    assert mcp["depends_on"]["seed"]["condition"] == "service_completed_successfully"
+
+
+def test_all_radar_services_share_data_volume_and_db_path(compose: dict[str, Any]) -> None:
+    for name in ("seed", "mcp", "web"):
+        svc = compose["services"][name]
+        assert "radar-data:/data" in svc["volumes"]
+        assert svc["environment"]["RADAR_DB_PATH"] == "/data/radar.db"
+
+
+def test_container_default_model_is_not_claude_code(compose: dict[str, Any]) -> None:
+    model = compose["services"]["web"]["environment"]["RADAR_MODEL"]
+    assert "ollama:llama3.1" in model
+    assert "claude-code" not in model
+
+
+def test_dockerfile_runs_frozen_no_dev_sync_as_non_root() -> None:
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "ghcr.io/astral-sh/uv" in dockerfile
+    assert "FROM python:3.12-slim" in dockerfile
+    assert "uv sync --frozen --no-dev" in dockerfile
+    assert "USER radar" in dockerfile
+    assert "RADAR_DB_PATH=/data/radar.db" in dockerfile
+    assert "HEALTHCHECK" in dockerfile
+
+
+def test_dockerignore_excludes_secrets_and_local_state() -> None:
+    entries = {
+        line.strip()
+        for line in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    }
+    assert {".env", ".venv", ".git", "data/"} <= entries

@@ -1,0 +1,24 @@
+# VCS / tooling
+.git
+.github
+.venv
+.mypy_cache
+.ruff_cache
+.pytest_cache
+**/__pycache__
+*.pyc
+
+# local state and secrets: never bake into the image
+.env
+data/
+*.db
+*.db-wal
+*.db-shm
+reports/
+
+# not needed at runtime
+tests/
+docs/
+scripts/
+docker-compose.yml
+Dockerfile

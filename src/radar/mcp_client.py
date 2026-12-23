@@ -1,0 +1,181 @@
+"""Client side of the Research Radar MCP server.
+
+`McpRadarTools` is the typed interface the LangGraph workflow uses. `open_radar_tools` also
+yields LangChain tools (langchain-mcp-adapters) over the *same* MCP session for the ReAct
+baseline; both share one `ToolTimer`.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import sys
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import date
+from typing import Any, Protocol, cast
+
+from langchain_core.tools import BaseTool
+from langchain_mcp_adapters.client import MultiServerMCPClient
+from langchain_mcp_adapters.sessions import Connection
+from langchain_mcp_adapters.tools import load_mcp_tools
+from mcp import ClientSession
+from mcp.shared.exceptions import McpError
+from mcp.types import CallToolResult, TextContent
+from pydantic import TypeAdapter, ValidationError
+
+from radar.config import Settings
+from radar.mcp_server.errors import UNKNOWN_PAPER_PREFIX
+from radar.models import Hit, KBStats, Paper
+from radar.tracing.mcp_timing import ToolTimer, ToolTimingInterceptor
+
+SERVER_KEY = "radar"
+_TOOL_ERROR_PREFIX_RE = re.compile(r"^Error executing tool \S+: ")
+_HITS_ADAPTER: TypeAdapter[list[Hit]] = TypeAdapter(list[Hit])
+
+
+class RadarToolError(Exception):
+    """An MCP tool call failed (validation error, unknown id, protocol error, bad payload)."""
+
+    def __init__(self, message: str, *, tool: str | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        self.tool = tool
+
+
+class RadarTools(Protocol):
+    """What the graph needs from the knowledge base. Fakes may use a plain `tool_ms` attribute."""
+
+    @property
+    def tool_ms(self) -> float: ...
+
+    async def search_papers(
+        self,
+        query: str,
+        k: int = 5,
+        *,
+        categories: list[str] | None = None,
+        since: date | None = None,
+    ) -> list[Hit]: ...
+
+    async def get_paper(self, paper_id: str) -> Paper | None: ...
+
+    async def kb_stats(self) -> KBStats: ...
+
+
+def _error_text(result: CallToolResult) -> str:
+    texts = [block.text for block in result.content if isinstance(block, TextContent)]
+    message = " ".join(texts).strip() or "tool call failed without a message"
+    return _TOOL_ERROR_PREFIX_RE.sub("", message)
+
+
+class McpRadarTools:
+    """`RadarTools` over an initialized `mcp.ClientSession`; parses `structuredContent`."""
+
+    def __init__(self, session: ClientSession, *, timer: ToolTimer | None = None) -> None:
+        self._session = session
+        self.timer = timer if timer is not None else ToolTimer()
+
+    @property
+    def tool_ms(self) -> float:
+        return self.timer.total_ms
+
+    @property
+    def tool_calls(self) -> int:
+        return self.timer.calls
+
+    def reset_metrics(self) -> None:
+        self.timer.reset()
+
+    async def _call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        with self.timer.measure(name):
+            try:
+                result = await self._session.call_tool(name, arguments)
+            except McpError as exc:
+                raise RadarToolError(f"{name}: {exc.error.message}", tool=name) from exc
+        if result.isError:
+            raise RadarToolError(_error_text(result), tool=name)
+        if result.structuredContent is None:
+            raise RadarToolError(f"{name} returned no structured content", tool=name)
+        return result.structuredContent
+
+    async def search_papers(
+        self,
+        query: str,
+        k: int = 5,
+        *,
+        categories: list[str] | None = None,
+        since: date | None = None,
+    ) -> list[Hit]:
+        arguments: dict[str, Any] = {"query": query, "k": k}
+        if categories:
+            arguments["categories"] = list(categories)
+        if since is not None:
+            arguments["since"] = since.isoformat()
+        data = await self._call("search_papers", arguments)
+        # FastMCP wraps non-object return types (here list[Hit]) as {"result": [...]}.
+        try:
+            return _HITS_ADAPTER.validate_python(data["result"])
+        except (KeyError, ValidationError) as exc:
+            raise RadarToolError(
+                f"search_papers returned an unexpected payload: {exc}", tool="search_papers"
+            ) from exc
+
+    async def get_paper(self, paper_id: str) -> Paper | None:
+        try:
+            data = await self._call("get_paper", {"paper_id": paper_id})
+        except RadarToolError as exc:
+            if exc.message.startswith(UNKNOWN_PAPER_PREFIX):
+                return None
+            raise
+        try:
+            return Paper.model_validate(data)
+        except ValidationError as exc:
+            raise RadarToolError(
+                f"get_paper returned an unexpected payload: {exc}", tool="get_paper"
+            ) from exc
+
+    async def kb_stats(self) -> KBStats:
+        data = await self._call("kb_stats", {})
+        try:
+            return KBStats.model_validate(data)
+        except ValidationError as exc:
+            raise RadarToolError(
+                f"kb_stats returned an unexpected payload: {exc}", tool="kb_stats"
+            ) from exc
+
+
+def mcp_connection(settings: Settings, *, allow_write: bool = False) -> dict[str, Any]:
+    """langchain-mcp-adapters connection config for the Research Radar server.
+
+    stdio spawns `<this python> -m radar mcp`. The MCP SDK passes only a small "safe" set of
+    environment variables to the child, so every RADAR_* variable is forwarded explicitly and
+    RADAR_DB_PATH is pinned to the absolute DB path. Over http, write access is decided by
+    whoever started the server, so `allow_write` is ignored.
+    """
+    if settings.mcp_transport == "http":
+        return {"transport": "streamable_http", "url": settings.mcp_url}
+    env = {key: value for key, value in os.environ.items() if key.startswith("RADAR_")}
+    env["RADAR_DB_PATH"] = str(settings.db_path.resolve())
+    env["RADAR_LOG_LEVEL"] = settings.log_level
+    env["PYTHONIOENCODING"] = "utf-8"
+    args = ["-m", "radar", "mcp"]
+    if allow_write:
+        args.append("--allow-write")
+    return {"transport": "stdio", "command": sys.executable, "args": args, "env": env}
+
+
+@asynccontextmanager
+async def open_radar_tools(
+    settings: Settings,
+) -> AsyncIterator[tuple[McpRadarTools, list[BaseTool]]]:
+    """Open one MCP session; yield the typed wrapper and LangChain tools sharing a ToolTimer."""
+    client = MultiServerMCPClient({SERVER_KEY: cast(Connection, mcp_connection(settings))})
+    timer = ToolTimer()
+    async with client.session(SERVER_KEY) as session:
+        lc_tools = await load_mcp_tools(
+            session,
+            tool_interceptors=[ToolTimingInterceptor(timer)],
+            server_name=SERVER_KEY,
+        )
+        yield McpRadarTools(session, timer=timer), lc_tools

@@ -61,18 +61,6 @@ async def test_thread_survives_runtime_restart(
     assert "unregistered type" not in caplog.text  # radar.models types are allow-listed
 
 
-async def test_react_variant_needs_plan_05(tmp_path: Path) -> None:
-    with pytest.raises(NotImplementedError, match="react"):
-        async with open_runtime(
-            settings_for(tmp_path),
-            variant="react",
-            model=ScriptedChatModel(),
-            tools=tools(),
-            recorder=MemoryRunRecorder(),
-        ):
-            pass
-
-
 async def test_ask_raises_on_error_event(tmp_path: Path) -> None:
     async with open_runtime(
         settings_for(tmp_path),

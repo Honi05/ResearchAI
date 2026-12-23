@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from typing import Any
 
 from langchain_core.callbacks import CallbackManagerForLLMRun
-from langchain_core.language_models import BaseChatModel
+from langchain_core.language_models import BaseChatModel, LanguageModelInput
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
-from pydantic import Field
+from langchain_core.runnables import Runnable
+from langchain_core.tools import BaseTool
+from pydantic import Field, PrivateAttr
 
 from radar.llm._text import content_text
 from radar.mcp_client import RadarToolError
@@ -141,3 +144,76 @@ class FakeRadarTools:
         if self.search_error is not None:
             raise RadarToolError("kb_stats unavailable", tool="kb_stats")
         return self.stats
+
+
+# --- Plan 05 additions -------------------------------------------------------
+
+
+class FakeToolCallingModel(BaseChatModel):
+    """Scripted chat model that supports bind_tools (GenericFakeChatModel does not).
+
+    Returns `responses` in order (AIMessages, optionally with tool_calls); raises
+    IndexError when the script is exhausted so runaway agent loops fail loudly.
+    """
+
+    responses: list[AIMessage]
+    bound_tools: list[str] = Field(default_factory=list)
+    received: list[list[BaseMessage]] = Field(default_factory=list)
+    _index: int = PrivateAttr(default=0)
+
+    @property
+    def _llm_type(self) -> str:
+        return "fake-tool-calling"
+
+    def bind_tools(
+        self,
+        tools: Sequence[dict[str, Any] | type | Any | BaseTool],
+        *,
+        tool_choice: str | None = None,
+        **kwargs: Any,
+    ) -> Runnable[LanguageModelInput, AIMessage]:
+        self.bound_tools = [t.name if isinstance(t, BaseTool) else str(t) for t in tools]
+        return self
+
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        self.received.append(list(messages))
+        if self._index >= len(self.responses):
+            raise IndexError("FakeToolCallingModel script exhausted")
+        message = self.responses[self._index]
+        self._index += 1
+        return ChatResult(generations=[ChatGeneration(message=message)])
+
+
+def tool_call(name: str, args: dict[str, Any], call_id: str = "call-1") -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[{"name": name, "args": args, "id": call_id, "type": "tool_call"}],
+        usage_metadata={"input_tokens": 50, "output_tokens": 10, "total_tokens": 60},
+    )
+
+
+def final_answer(text: str) -> AIMessage:
+    return AIMessage(
+        content=text,
+        usage_metadata={"input_tokens": 120, "output_tokens": 40, "total_tokens": 160},
+    )
+
+
+def sample_paper(
+    paper_id: str, title: str, abstract: str, categories: list[str] | None = None
+) -> Paper:
+    ts = datetime(2024, 6, 3, tzinfo=UTC)
+    return Paper(
+        id=paper_id,
+        title=title,
+        abstract=abstract,
+        categories=categories or ["cs.CL"],
+        published=ts,
+        updated=ts,
+    )

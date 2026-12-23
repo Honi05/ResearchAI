@@ -2,18 +2,30 @@
 
 from __future__ import annotations
 
+import importlib
 import logging
 from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack, asynccontextmanager
+from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
+import aiosqlite
+from langchain_core.language_models import BaseChatModel
+from langchain_core.tools import BaseTool
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import StreamMode
 
-from radar.graph.build import RadarGraph
+from radar.config import Settings
+from radar.graph.build import RadarGraph, build_graph
 from radar.graph.events import GraphEvent, error_event, final_event, node_event, token_event
+from radar.graph.recorder import KBRunRecorder, RunRecorder
 from radar.graph.state import RadarState, initial_state
-from radar.mcp_client import RadarTools
+from radar.kb.store import KnowledgeBase
+from radar.llm.factory import get_chat_model
+from radar.mcp_client import RadarTools, open_radar_tools
 from radar.models import RunRecord, Variant
 from radar.tracing.langsmith import run_config
 from radar.tracing.timing import METRICS_KEY, LLMTimingCallback, RunMetrics
@@ -115,3 +127,78 @@ class GraphRuntime(Runtime):
             yield error_event("run finished without a record", run_id=run_id, thread_id=thread_id)
             return
         yield final_event(metrics.record)
+
+
+@asynccontextmanager
+async def open_checkpointer(path: Path) -> AsyncIterator[AsyncSqliteSaver]:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    async with aiosqlite.connect(str(path)) as conn:
+        saver = AsyncSqliteSaver(conn, serde=make_serde())
+        await saver.setup()
+        yield saver
+
+
+def _build_react_runtime(**kwargs: Any) -> Runtime:
+    """Delegate to Plan 05's ``radar.graph.react_baseline.build_react_runtime``."""
+    try:
+        module = importlib.import_module("radar.graph.react_baseline")
+    except ModuleNotFoundError as exc:
+        if exc.name != "radar.graph.react_baseline":
+            raise
+        raise NotImplementedError(
+            "variant 'react' needs radar.graph.react_baseline (Plan 05)"
+        ) from exc
+    factory = getattr(module, "build_react_runtime", None)
+    if factory is None:
+        raise NotImplementedError("radar.graph.react_baseline.build_react_runtime is missing")
+    runtime = factory(**kwargs)
+    if not isinstance(runtime, Runtime):
+        raise TypeError(f"build_react_runtime returned {type(runtime).__name__}, not Runtime")
+    return runtime
+
+
+@asynccontextmanager
+async def open_runtime(
+    settings: Settings,
+    *,
+    variant: Variant = "graph",
+    model: BaseChatModel | None = None,
+    tools: RadarTools | None = None,
+    recorder: RunRecorder | None = None,
+) -> AsyncIterator[Runtime]:
+    """Open everything a run needs; injected ``model``/``tools``/``recorder`` win (tests)."""
+    if variant not in ("graph", "react"):
+        raise ValueError(f"unknown variant {variant!r}")
+    async with AsyncExitStack() as stack:
+        chat_model = model if model is not None else get_chat_model(settings.model)
+        lc_tools: list[BaseTool] | None = None
+        if tools is None:
+            mcp_tools, lc_tools = await stack.enter_async_context(open_radar_tools(settings))
+            tools = mcp_tools
+        if recorder is None:
+            kb = KnowledgeBase(settings.db_path)
+            stack.callback(kb.close)
+            recorder = KBRunRecorder(kb)
+        checkpointer: BaseCheckpointSaver[Any] = await stack.enter_async_context(
+            open_checkpointer(settings.checkpoint_path)
+        )
+        if variant == "react":
+            yield _build_react_runtime(
+                model=chat_model,
+                tools=tools,
+                lc_tools=lc_tools,
+                recorder=recorder,
+                settings=settings,
+                model_name=settings.model,
+                checkpointer=checkpointer,
+            )
+            return
+        graph = build_graph(
+            model=chat_model,
+            tools=tools,
+            recorder=recorder,
+            settings=settings,
+            model_name=settings.model,
+            checkpointer=checkpointer,
+        )
+        yield GraphRuntime(graph, tools=tools, model_name=settings.model)
